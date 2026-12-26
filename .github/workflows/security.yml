@@ -1,0 +1,12 @@
+name: Security
+
+on:
+  workflow_dispatch:
+
+jobs:
+  scaffold:
+    name: Security checks (not configured yet)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Placeholder
+        run: echo "Security workflow scaffold only. No scans are configured."

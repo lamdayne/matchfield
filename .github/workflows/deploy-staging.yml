@@ -1,0 +1,12 @@
+name: Deploy Staging
+
+on:
+  workflow_dispatch:
+
+jobs:
+  scaffold:
+    name: Staging deployment (not configured yet)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Placeholder
+        run: echo "Staging deployment scaffold only. No deployment is performed."
