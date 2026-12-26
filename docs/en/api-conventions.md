@@ -22,8 +22,8 @@ These conventions are the target for the public HTTP API. Confirm framework supp
 
 ## Responses and errors
 
-- Use conventional status codes: `200` read/update, `201` create, `202` accepted for asynchronous work, `204` successful no-content action, `400` invalid input, `401` unauthenticated, `403` unauthorized, `404` absent/inaccessible resource, `409` state/uniqueness conflict, `422` semantic validation when adopted consistently, and `429` rate limited.
-- Use one consistent error response based on Spring `ProblemDetail`/RFC 9457 if supported by the chosen Spring version. Include a stable application error code, safe message, field violations where relevant, and request/correlation ID.
+- Use conventional status codes: `200` read/update, `201` create, `202` accepted for asynchronous work, `204` successful no-content action, `400` invalid input, `401` unauthenticated, `403` unauthorized, `404` absent/inaccessible resource, `406` unacceptable response format, `409` state/uniqueness/concurrency conflict, `413` payload too large, `415` unsupported content type, `422` semantic validation when adopted consistently, and `429` rate limited.
+- The current response uses the `ApiResponse` envelope with `success`, `code`, `message`, and `data`; errors return `success=false`, a stable code, a safe message, and the matching HTTP status. Messages are currently English; field violations and request/correlation IDs are not included yet.
 - Never expose stack traces, SQL, internal class names, secrets, or token-validation internals.
 - Distinguish an invalid request (`400`) from a valid request rejected by current state (`409`) and missing authorization (`403`). Avoid leaking resource existence where privacy policy requires a `404`.
 

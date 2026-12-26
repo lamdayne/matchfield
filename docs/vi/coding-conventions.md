@@ -19,7 +19,7 @@ Dùng các convention này cho code mới, trừ khi code lân cận đã có pa
 - `api` là public module contract có chủ đích. Giữ gọn, không phụ thuộc implementation/persistence.
 - `internal` là implementation private trong module. Không import internal type từ module khác.
 - Repository, ORM entity, database mapping và external provider SDK type để trong internal.
-- `common` chỉ dành cho khái niệm nhỏ, nhiều module thực sự dùng. Không đưa domain/service của một feature vào đây.
+- `common` chỉ dành cho khái niệm nhỏ, nhiều module thực sự dùng. Không đưa domain/service hoặc field dữ liệu của một feature vào đây. `BaseEntity` không áp đặt loại ID; entity nghiệp vụ tự khai báo mapping ID trong module sở hữu.
 - `infrastructure` triển khai việc kỹ thuật. Feature module phụ thuộc contract rõ ràng, không chạm implementation infrastructure.
 - `matchfield-app` start và compose application; tránh đặt business logic ở đó.
 - Chỉ thêm application/domain/adapter package khi chúng làm rõ behavior thật. Không tạo layer trống cho mọi CRUD.
@@ -39,6 +39,7 @@ Dùng các convention này cho code mới, trừ khi code lân cận đã có pa
 - Persistence adapter/repository nằm trong module sở hữu dữ liệu.
 - Dùng DB constraint cho uniqueness và referential/scope integrity; dùng transaction/locking cho rule chịu concurrency.
 - Timestamp lưu UTC `TIMESTAMPTZ`, tiền là integer minor unit, ID là Snowflake `BIGINT` theo design.
+- Entity nào dùng Snowflake thì đánh dấu field `@Id` bằng `@SnowflakeGenerated`; entity dùng chiến lược khác khai báo generator phù hợp riêng. `@SnowflakeGenerated` là extension riêng của Hibernate; không thêm `@GeneratedValue` cho cùng ID đó.
 - Khi đã chốt migration tool, migration file phải versioned và không sửa sau khi đã áp dụng. Đừng tạo migration trước khi kiểm tra setup hiện có.
 - Externalize config và secret. Không commit credential thật, token local, URL production kèm secret hoặc private key.
 - Không log PII, access token, password, mã invite/Match Now thô, signed URL hay provider secret.

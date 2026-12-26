@@ -48,8 +48,9 @@ Never claim an integration is implemented just because it appears in a design do
 - `matchfield-app` is the Spring Boot executable and declares Spring MVC, Actuator, JUnit Jupiter, and dependencies on the feature modules.
 - Parent manages Maven compiler plugin 3.16.0 and Surefire 3.6.1.
 - App localization resources exist: `messages.properties` and `messages_en.properties`.
+- `matchfield-common` contains an `ApiResponse` envelope, `ErrorCode`/`AppException`, and a global REST exception handler. It maps application, routing, content-negotiation, request binding/validation/type, oversized upload, data-integrity, optimistic-lock, and unexpected errors to HTTP statuses; current error messages are English and generic server errors do not expose exception details. Spring Security authentication/authorization handlers are not present.
 - Feature modules mostly contain POMs and `api`/`internal` package markers; do not assume domain implementations exist.
-- `matchfield-infrastructure` contains `SnowflakeIdGenerator`, `SnowflakeProperties`, and `SnowflakeConfig` skeletons. The generator currently declares 41 timestamp bits, 10 worker bits, and 12 sequence bits, but is not complete.
+- `matchfield-common` declares the `IdGenerator` contract and Hibernate `@SnowflakeGenerated` adapter. `BaseEntity` does not define an ID; each entity owns its ID mapping and may annotate it with `@SnowflakeGenerated`. `matchfield-infrastructure` implements a synchronized Snowflake generator and Spring configuration using 41 timestamp bits, 10 worker bits, and 12 sequence bits. Its fixed epoch is `2026-01-01T00:00:00Z`; clock rollback fails fast and sequence rollover waits for the next millisecond. `SNOWFLAKE_WORKER_ID` defaults to 0 for local single-instance use.
 - The app POM currently does not declare PostgreSQL/JPA/JDBC or a migration tool. The `db/migration` directory is empty.
 - `web/` has no frontend manifest/source. `.github/workflows/` has six manual-only scaffolds with no actual checks or deployment steps.
 - R2, Resend, Spring Security/JWT, PostgreSQL runtime, Redis, and Vault are not currently verified as integrated dependencies/services.
@@ -66,7 +67,7 @@ Never claim an integration is implemented just because it appears in a design do
 | Persistence | JPA/Hibernate for ordinary aggregate persistence, explicit SQL/JDBC for spatial queries, locks and specialized queries | Recommendation, not implemented |
 | Authentication | Spring Security and short-lived JWT access tokens | Planned; not currently wired |
 | Authorization | Scoped RBAC with admin-configurable grants between seeded roles and seeded permission codes | Logical design exists; not implemented |
-| IDs | Custom Snowflake generator in infrastructure | Skeleton only; correctness policies remain open |
+| IDs | Custom Snowflake generator in infrastructure behind a common `IdGenerator` contract | Single-process algorithm and configuration are implemented; unique worker allocation for multiple instances remains open |
 | Object storage | Cloudflare R2 via an S3-compatible adapter | Planned |
 | Email | Resend via notification adapter/outbox | Planned |
 | Cache/rate limiting | Redis optional for multi-instance shared cache/distributed rate limits | Not currently needed for initial implementation; PostgreSQL stays authoritative |
@@ -79,7 +80,7 @@ Matchfield is a **modular monolith**, not a set of microservices. `matchfield-ap
 
 | Maven module | Domain ownership |
 |---|---|
-| `matchfield-common` | Small genuinely shared, domain-neutral types |
+| `matchfield-common` | Small shared contracts and Hibernate Snowflake annotation/adapter; feature entity fields and ID mappings remain module-owned |
 | `matchfield-infrastructure` | Technical configuration/adapters, including the Snowflake implementation area |
 | `matchfield-catalog` | Sports, formats and venues |
 | `matchfield-identity` | Login accounts, external identities, role/permission catalog |
@@ -215,9 +216,10 @@ Do not trust the user's role, permission, club ID or team ID from request input 
 
 Snowflake work lives under `matchfield-infrastructure/src/main/java/com/matchfield/infrastructure/id/`.
 
-- Existing 41/10/12 bit constants are a draft, not production guarantees.
-- Epoch, worker-ID assignment, clock rollback behavior, sequence overflow behavior, thread safety, startup validation and maximum lifetime still need an explicit design.
-- A worker ID must never be used by two live instances. A static worker ID requires deployment coordination; dynamic lease requires heartbeat, expiry and fencing.
+- Bit allocation is 41 timestamp bits, 10 worker bits, and 12 sequence bits. A 2026-01-01 UTC epoch is fixed in code; the timestamp field lasts about 69 years from that epoch.
+- The generator is synchronized per instance, fails fast when the clock moves backwards, waits for the next millisecond after sequence rollover, and validates worker/timestamp ranges.
+- `SNOWFLAKE_WORKER_ID` defaults to 0 for local single-instance development. A worker ID must never be shared by two live instances; deployment coordination or a future lease with heartbeat, expiry, and fencing is required for multiple instances.
+- IDs are Java `long` / PostgreSQL `BIGINT` where designed; serialize 64-bit IDs as JSON strings. `@SnowflakeGenerated` uses Hibernate's pre-insert generator path and delegates to the shared Spring `IdGenerator` bean. Apply it only to entity IDs that use Snowflake; other entities may declare a different strategy.
 - The user wants to understand the custom generator. When changing it, explain timestamp offset, worker field, sequence, bit shifts, synchronization, clock rollback and rollover. Do not silently replace it with a library.
 
 ## 11. Agent workflow

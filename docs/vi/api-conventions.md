@@ -22,8 +22,8 @@
 
 ## Response và lỗi
 
-- Status code theo convention: `200` đọc/cập nhật, `201` tạo, `202` nhận xử lý async, `204` action thành công không body, `400` input sai, `401` chưa xác thực, `403` không có quyền, `404` không có/không thể truy cập resource, `409` conflict state/unique, `422` semantic validation nếu áp dụng nhất quán, `429` rate limited.
-- Dùng một error response thống nhất dựa trên Spring `ProblemDetail`/RFC 9457 nếu Spring version hỗ trợ. Bao gồm application error code ổn định, message an toàn, field violations khi cần, request/correlation ID.
+- Status code theo convention: `200` đọc/cập nhật, `201` tạo, `202` nhận xử lý async, `204` action thành công không body, `400` input sai, `401` chưa xác thực, `403` không có quyền, `404` không có/không thể truy cập resource, `406` response format không hỗ trợ, `409` conflict state/unique/concurrency, `413` payload quá lớn, `415` content type không hỗ trợ, `422` semantic validation nếu áp dụng nhất quán, `429` rate limited.
+- Hiện response dùng envelope `ApiResponse` với `success`, `code`, `message`, `data`; lỗi trả `success=false`, code ổn định và message an toàn cùng HTTP status tương ứng. Message hiện dùng tiếng Anh; chưa trả field violations hoặc request/correlation ID.
 - Không lộ stack trace, SQL, tên class nội bộ, secret hoặc chi tiết token validation.
 - Phân biệt request sai (`400`), request hợp lệ nhưng state hiện tại không cho phép (`409`), và thiếu quyền (`403`). Có thể trả `404` thay `403` nếu privacy policy cần che resource tồn tại.
 

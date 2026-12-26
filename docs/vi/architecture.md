@@ -19,7 +19,7 @@ Matchfield là nền tảng đa môn thể thao giúp người chơi tìm đội
 | Health/metrics nền tảng | `spring-boot-starter-actuator` được khai báo trong `matchfield-app` |
 | Test | Có JUnit Jupiter trong `matchfield-app` và một application context test |
 | Đa ngôn ngữ | Đã có `messages.properties` và `messages_en.properties` |
-| ID | `matchfield-infrastructure` có skeleton cho Snowflake generator/config/properties. Generator chưa hoàn chỉnh; constants hiện tại là 41 bit timestamp, 10 bit worker, 12 bit sequence |
+| ID | `common` khai báo `IdGenerator` và `@SnowflakeGenerated`; Hibernate adapter lấy bean `IdGenerator` từ Spring. Mỗi entity tự khai báo trường ID; field nào dùng Snowflake thì gắn annotation này. Thuật toán dùng 41 bit timestamp, 10 bit worker, 12 bit sequence; epoch cố định `2026-01-01T00:00:00Z`; đồng hồ lùi thì fail-fast, sequence tràn thì chờ mili giây kế tiếp. Worker ID lấy từ `SNOWFLAKE_WORKER_ID`, mặc định `0` cho local single-instance. |
 | Frontend | Có thư mục `web/` nhưng chưa có package manifest hoặc source |
 | Database runtime | POM được kiểm tra chưa khai báo PostgreSQL driver, JPA/JDBC starter hoặc migration library. `resources/db/migration` đang trống |
 | CI/CD | Chưa có workflow file trong `.github/` |
@@ -37,7 +37,7 @@ Matchfield là nền tảng đa môn thể thao giúp người chơi tìm đội
 | Persistence | Khuyến nghị Spring Data JPA/Hibernate cho persistence thông thường; SQL/JDBC tường minh cho spatial query, locking hoặc report đặc thù | Đề xuất, chưa triển khai; repository thuộc module sở hữu bảng |
 | Authentication | Spring Security với JWT access token ngắn hạn | Đích, chưa có dependency; JWT định danh principal, quyền động được resolve phía server |
 | Authorization | Scoped RBAC `SYSTEM`, `CLUB`, `TEAM`, grant trong PostgreSQL | Logical schema ở `database.md`; nếu cache grant thì cần invalidation |
-| ID | Snowflake generator do dự án tự triển khai trong `matchfield-infrastructure` | Có bản nháp bit allocation; epoch, worker allocation, clock rollback, sequence overflow và concurrency còn phải chốt |
+| ID | Snowflake generator do dự án tự triển khai trong `matchfield-infrastructure`, qua contract và annotation Hibernate trong `common` | Mỗi entity sở hữu mapping ID của mình và chỉ dùng `@SnowflakeGenerated` khi chọn Snowflake. `BaseEntity` không áp đặt loại ID. Cần cấp worker ID duy nhất cho từng instance trước khi chạy nhiều instance; chưa có worker lease tự động. |
 | File storage | Cloudflare R2 qua adapter tương thích S3 | Đích; DB giữ object key/metadata, không lấy URL ký hết hạn làm định danh chuẩn |
 | Email | Adapter Resend | Đích; gửi qua notification/outbox và retry idempotent |
 | Notification | Transactional outbox + in-app inbox + email/push | Schema đề xuất; chưa chọn message broker. Chưa thêm Kafka/RabbitMQ/Redis nếu chưa có nhu cầu cụ thể |
@@ -332,7 +332,7 @@ Các file workflow trong `.github/workflows/` hiện chỉ là placeholder chạ
 ## 8. Quyết định còn mở
 
 - Chọn migration tool trước migration đầu tiên; Flyway đang là đề xuất.
-- Chốt Snowflake epoch, cấp worker ID, clock rollback và sequence overflow.
+- Cấp worker ID duy nhất cho từng instance khi triển khai nhiều instance; dynamic lease/heartbeat/fencing chưa được triển khai.
 - Chốt persistence pattern theo module và cách triển khai PostGIS query.
 - Chốt domain event/outbox contract.
 - Hoàn thiện policy xác nhận trận, tranh chấp, riêng tư, xóa tài khoản và retention evidence.

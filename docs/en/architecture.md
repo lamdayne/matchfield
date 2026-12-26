@@ -19,7 +19,7 @@ Matchfield is a multi-sport platform for discovering nearby teams/opponents and 
 | Health/metrics base | `spring-boot-starter-actuator` is declared in `matchfield-app` |
 | Tests | JUnit Jupiter dependency in `matchfield-app`; an application context test exists |
 | Localization | Spring message resources `messages.properties` and `messages_en.properties` exist |
-| IDs | `matchfield-infrastructure` contains Snowflake class/config/property skeletons. The generator is incomplete; current constants use 41 timestamp bits, 10 worker bits, and 12 sequence bits |
+| IDs | `common` declares `IdGenerator` and `@SnowflakeGenerated`; the Hibernate adapter obtains the Spring `IdGenerator` bean. Each entity declares its own ID field and uses this annotation only when choosing Snowflake. The algorithm uses 41 timestamp bits, 10 worker bits, and 12 sequence bits; fixed epoch `2026-01-01T00:00:00Z`; clock rollback fails fast; sequence rollover waits for the next millisecond. Worker ID comes from `SNOWFLAKE_WORKER_ID`, defaulting to `0` for local single-instance development. |
 | Frontend | `web/` exists, but no package manifest or source files are currently present |
 | Database runtime | No PostgreSQL driver, JPA/JDBC starter, or migration library is currently declared in the inspected app POM. `resources/db/migration` exists but is empty |
 | CI/CD | `.github/` has no workflow files in the current repository |
@@ -37,7 +37,7 @@ Matchfield is a multi-sport platform for discovering nearby teams/opponents and 
 | Persistence | Spring Data JPA/Hibernate for normal aggregate persistence, with explicit SQL/JDBC for spatial queries, locking, or specialized reports | Recommendation, not current implementation; keep repositories inside the owning module |
 | Authentication | Spring Security with short-lived JWT access tokens | Target only; JWT identifies the principal. Resolve mutable club/team permissions on the server |
 | Authorization | Scoped RBAC (`SYSTEM`, `CLUB`, `TEAM`) with role-permission grants in PostgreSQL | Logical schema is in `database.md`; cache invalidation required if grants are cached |
-| IDs | Project-owned Snowflake generator in `matchfield-infrastructure` | Bit allocation exists as a draft; epoch, worker allocation, rollback, overflow, and concurrency behavior remain to be implemented |
+| IDs | Project-owned Snowflake generator in `matchfield-infrastructure`, through the contract and Hibernate annotation in `common` | Each entity owns its ID mapping and uses `@SnowflakeGenerated` only when choosing Snowflake. `BaseEntity` does not impose an ID type. Each instance needs a unique worker ID before running multiple instances; automatic worker leases are not implemented. |
 | Object storage | Cloudflare R2 through an S3-compatible adapter | Target only; store object key/metadata in PostgreSQL, never depend on an expiring URL as the canonical reference |
 | Email | Resend adapter | Target only; use notification/outbox flow and idempotent retries |
 | Notifications | Transactional outbox + in-app inbox + email/push delivery | Schema is proposed; no broker is currently selected. Do not add Kafka/RabbitMQ/Redis without a concrete need |
@@ -332,7 +332,7 @@ The workflow files under `.github/workflows/` are manual-only placeholders. No c
 ## 8. Decisions still open
 
 - Choose and add a migration tool before the first database migration; Flyway is the current recommendation.
-- Finalize Snowflake epoch, worker-ID assignment, clock rollback policy, and sequence overflow policy.
+- Assign a unique worker ID to every instance before running multiple instances; dynamic worker leases/heartbeat/fencing are not implemented.
 - Decide the persistence pattern per module and how PostGIS queries are implemented.
 - Define which activity/result events are emitted and their transactional outbox contracts.
 - Finalize match confirmation, dispute, privacy, account erasure, and evidence-retention policies.

@@ -19,7 +19,7 @@ Use these conventions for new backend code unless nearby established code provid
 - `api` is the deliberate public module contract. Keep it small and free of implementation/persistence dependencies.
 - `internal` implementation is private to its module. Do not import another module's internal type.
 - Keep repositories, ORM entities, database mappings, and external provider SDK types internal.
-- `common` is only for small concepts shared by multiple modules. Do not place a feature's domain objects or services there.
+- `common` is only for small concepts shared by multiple modules. Do not place a feature's domain objects, services, or data fields there. `BaseEntity` does not impose an ID strategy; each business entity declares its ID mapping in its owning module.
 - `infrastructure` implements technical concerns. Feature modules should depend on explicit contracts, not infrastructure implementation details.
 - `matchfield-app` starts and composes the application; avoid business logic there.
 - Add application/domain/adapter packages when they clarify real behavior. Do not create empty layers for every CRUD operation.
@@ -39,6 +39,7 @@ Use these conventions for new backend code unless nearby established code provid
 - Keep a module's persistence adapter/repository with the module that owns the data.
 - Use database constraints for uniqueness and referential/scope integrity; use transactions/locking for concurrent business rules.
 - Persist timestamps as UTC `TIMESTAMPTZ`, money as integer minor units, and IDs as Snowflake `BIGINT` where the design calls for it.
+- Entities that use Snowflake annotate their `@Id` field with `@SnowflakeGenerated`; entities using another strategy declare that generator themselves. `@SnowflakeGenerated` is a Hibernate extension; do not also add `@GeneratedValue` to the same ID.
 - Keep migration files versioned and immutable after application when a migration tool is established. Do not create migrations before checking the project's migration setup.
 - Externalize configuration and secrets. Do not commit real credentials, local tokens, production URLs with secrets, or private keys.
 - Avoid logging PII, access tokens, password data, raw invitation/Match Now codes, signed URLs, and provider secrets.

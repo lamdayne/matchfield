@@ -1,2 +1,7 @@
 server:
   port: ${PORT:8085}
+
+matchfield:
+  id:
+    snowflake:
+      worker-id: ${SNOWFLAKE_WORKER_ID:0}
