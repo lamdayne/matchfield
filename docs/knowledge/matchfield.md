@@ -51,7 +51,7 @@ Never claim an integration is implemented just because it appears in a design do
 - `matchfield-common` contains an `ApiResponse` envelope, `ErrorCode`/`AppException`, and a global REST exception handler. It maps application, routing, content-negotiation, request binding/validation/type, oversized upload, data-integrity, optimistic-lock, and unexpected errors to HTTP statuses; current error messages are English and generic server errors do not expose exception details. Spring Security authentication/authorization handlers are not present.
 - Feature modules mostly contain POMs and `api`/`internal` package markers; do not assume domain implementations exist.
 - `matchfield-common` declares the `IdGenerator` contract and Hibernate `@SnowflakeGenerated` adapter. `BaseEntity` does not define an ID; each entity owns its ID mapping and may annotate it with `@SnowflakeGenerated`. `matchfield-infrastructure` implements a synchronized Snowflake generator and Spring configuration using 41 timestamp bits, 10 worker bits, and 12 sequence bits. Its fixed epoch is `2026-01-01T00:00:00Z`; clock rollback fails fast and sequence rollover waits for the next millisecond. `SNOWFLAKE_WORKER_ID` defaults to 0 for local single-instance use.
-- The app POM currently does not declare PostgreSQL/JPA/JDBC or a migration tool. The `db/migration` directory is empty.
+- `matchfield-app` declares the PostgreSQL JDBC driver at runtime. `application.yml` configures an environment-driven datasource (`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`) and sets Hibernate schema mode to `validate`; JPA is currently available transitively through `matchfield-common`. No migration tool is declared and `db/migration` is empty. PostGIS setup is not wired yet.
 - `web/` has no frontend manifest/source. `.github/workflows/` has six manual-only scaffolds with no actual checks or deployment steps.
 - R2, Resend, Spring Security/JWT, PostgreSQL runtime, Redis, and Vault are not currently verified as integrated dependencies/services.
 
@@ -62,8 +62,8 @@ Never claim an integration is implemented just because it appears in a design do
 | Backend | Java 25, Spring Boot 4.2.1, Maven modular monolith | Base configuration exists; domain code is incomplete |
 | Web API | JSON REST with Spring MVC | Starter exists; API contracts are not yet implemented |
 | Frontend | React + TypeScript + Vite | Planned; web directory is empty |
-| Database | PostgreSQL 17 + PostGIS | Logical schema design exists; no runtime wiring yet |
-| Migrations | Flyway is the current recommendation | Not in POM; add when DB implementation is authorized/started |
+| Database | PostgreSQL 17 + PostGIS | Logical schema design exists; datasource/JDBC driver are configured, but PostGIS is not wired yet |
+| Migrations | Flyway is the current recommendation | Not in POM; no schema migrations implemented |
 | Persistence | JPA/Hibernate for ordinary aggregate persistence, explicit SQL/JDBC for spatial queries, locks and specialized queries | Recommendation, not implemented |
 | Authentication | Spring Security and short-lived JWT access tokens | Planned; not currently wired |
 | Authorization | Scoped RBAC with admin-configurable grants between seeded roles and seeded permission codes | Logical design exists; not implemented |
@@ -142,7 +142,7 @@ The full logical design is in the language-specific `database.md` documents. It 
 - Persist instants as UTC `TIMESTAMPTZ`; store VND as integer minor units.
 - R2 stores bytes; PostgreSQL stores owner, purpose, object key, content type, size/checksum and lifecycle state. Do not use expiring signed URLs as canonical references.
 - Use constraints for state/uniqueness/scope integrity and indexes for actual lookups. Nearby queries use PostGIS geography/GiST and `ST_DWithin`.
-- Migration tool and persistence implementation are not present yet. Flyway is recommended but still a target decision.
+- Datasource configuration exists, but migration tool and persistence implementation are not present yet. Flyway is recommended but still a target decision.
 - Open policy decisions include account erasure/anonymization, evidence retention, sport-specific score schema, result verification, and exact expense/venue flows.
 
 ## 6. Scoped RBAC and JWT

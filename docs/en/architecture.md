@@ -21,7 +21,7 @@ Matchfield is a multi-sport platform for discovering nearby teams/opponents and 
 | Localization | Spring message resources `messages.properties` and `messages_en.properties` exist |
 | IDs | `common` declares `IdGenerator` and `@SnowflakeGenerated`; the Hibernate adapter obtains the Spring `IdGenerator` bean. Each entity declares its own ID field and uses this annotation only when choosing Snowflake. The algorithm uses 41 timestamp bits, 10 worker bits, and 12 sequence bits; fixed epoch `2026-01-01T00:00:00Z`; clock rollback fails fast; sequence rollover waits for the next millisecond. Worker ID comes from `SNOWFLAKE_WORKER_ID`, defaulting to `0` for local single-instance development. |
 | Frontend | `web/` exists, but no package manifest or source files are currently present |
-| Database runtime | No PostgreSQL driver, JPA/JDBC starter, or migration library is currently declared in the inspected app POM. `resources/db/migration` exists but is empty |
+| Database runtime | The app declares the PostgreSQL JDBC driver at runtime and `application.yml` configures an environment-driven datasource; JPA is available transitively through `matchfield-common`. Hibernate schema mode is `validate`. No migration library is declared and `resources/db/migration` is empty |
 | CI/CD | `.github/` has no workflow files in the current repository |
 | External services | R2 and Resend are product plans; no verified adapters/configuration are currently present |
 
@@ -32,8 +32,8 @@ Matchfield is a multi-sport platform for discovering nearby teams/opponents and 
 | Backend | Java 25, Spring Boot 4.2.1, Maven modular monolith | Base is already represented in POMs; domain implementations are mostly skeletons |
 | API | JSON REST over Spring MVC | Keep calls between modules in-process; do not use HTTP between modules in the same application |
 | Frontend | React + TypeScript + Vite | Product direction; not set up in `web/` yet |
-| Database | PostgreSQL 17 + PostGIS | Logical target documented in `database.md`; runtime not wired yet |
-| Migrations | Flyway is the recommended default for versioned SQL migrations | Not present in POMs; add only as part of the database implementation decision |
+| Database | PostgreSQL 17 + PostGIS | Logical target documented in `database.md`; datasource and JDBC driver are configured, but no PostGIS setup is wired yet |
+| Migrations | Flyway is the recommended default for versioned SQL migrations | Not present in POMs; schema migration is not implemented |
 | Persistence | Spring Data JPA/Hibernate for normal aggregate persistence, with explicit SQL/JDBC for spatial queries, locking, or specialized reports | Recommendation, not current implementation; keep repositories inside the owning module |
 | Authentication | Spring Security with short-lived JWT access tokens | Target only; JWT identifies the principal. Resolve mutable club/team permissions on the server |
 | Authorization | Scoped RBAC (`SYSTEM`, `CLUB`, `TEAM`) with role-permission grants in PostgreSQL | Logical schema is in `database.md`; cache invalidation required if grants are cached |

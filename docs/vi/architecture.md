@@ -21,7 +21,7 @@ Matchfield là nền tảng đa môn thể thao giúp người chơi tìm đội
 | Đa ngôn ngữ | Đã có `messages.properties` và `messages_en.properties` |
 | ID | `common` khai báo `IdGenerator` và `@SnowflakeGenerated`; Hibernate adapter lấy bean `IdGenerator` từ Spring. Mỗi entity tự khai báo trường ID; field nào dùng Snowflake thì gắn annotation này. Thuật toán dùng 41 bit timestamp, 10 bit worker, 12 bit sequence; epoch cố định `2026-01-01T00:00:00Z`; đồng hồ lùi thì fail-fast, sequence tràn thì chờ mili giây kế tiếp. Worker ID lấy từ `SNOWFLAKE_WORKER_ID`, mặc định `0` cho local single-instance. |
 | Frontend | Có thư mục `web/` nhưng chưa có package manifest hoặc source |
-| Database runtime | POM được kiểm tra chưa khai báo PostgreSQL driver, JPA/JDBC starter hoặc migration library. `resources/db/migration` đang trống |
+| Database runtime | App khai báo PostgreSQL JDBC driver ở runtime và `application.yml` cấu hình datasource qua biến môi trường; JPA được kéo theo từ `matchfield-common`. Hibernate dùng chế độ `validate`. Chưa có migration library và `resources/db/migration` đang trống |
 | CI/CD | Chưa có workflow file trong `.github/` |
 | Dịch vụ ngoài | R2 và Resend là định hướng sản phẩm; chưa xác minh có adapter/configuration trong code |
 
@@ -32,8 +32,8 @@ Matchfield là nền tảng đa môn thể thao giúp người chơi tìm đội
 | Backend | Java 25, Spring Boot 4.2.1, Maven modular monolith | Nền tảng đã có trong POM; domain implementation phần lớn còn là skeleton |
 | API | JSON REST trên Spring MVC | Gọi giữa module nên là in-process, không dùng HTTP giữa các module trong cùng app |
 | Frontend | React + TypeScript + Vite | Định hướng sản phẩm; `web/` chưa khởi tạo |
-| Database | PostgreSQL 17 + PostGIS | Logical design trong `database.md`; chưa nối runtime |
-| Migration | Khuyến nghị Flyway cho SQL migration có version | Chưa có trong POM; chỉ thêm khi bắt đầu implementation DB |
+| Database | PostgreSQL 17 + PostGIS | Logical design trong `database.md`; datasource và JDBC driver đã cấu hình, nhưng PostGIS chưa được nối |
+| Migration | Khuyến nghị Flyway cho SQL migration có version | Chưa có trong POM; schema migration chưa được triển khai |
 | Persistence | Khuyến nghị Spring Data JPA/Hibernate cho persistence thông thường; SQL/JDBC tường minh cho spatial query, locking hoặc report đặc thù | Đề xuất, chưa triển khai; repository thuộc module sở hữu bảng |
 | Authentication | Spring Security với JWT access token ngắn hạn | Đích, chưa có dependency; JWT định danh principal, quyền động được resolve phía server |
 | Authorization | Scoped RBAC `SYSTEM`, `CLUB`, `TEAM`, grant trong PostgreSQL | Logical schema ở `database.md`; nếu cache grant thì cần invalidation |
