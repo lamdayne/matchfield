@@ -21,7 +21,7 @@ Matchfield is a multi-sport platform for discovering nearby teams/opponents and 
 | Localization | Spring message resources `messages.properties` and `messages_en.properties` exist |
 | IDs | `common` declares `IdGenerator` and `@SnowflakeGenerated`; the Hibernate adapter obtains the Spring `IdGenerator` bean. Each entity declares its own ID field and uses this annotation only when choosing Snowflake. The algorithm uses 41 timestamp bits, 10 worker bits, and 12 sequence bits; fixed epoch `2026-01-01T00:00:00Z`; clock rollback fails fast; sequence rollover waits for the next millisecond. Worker ID comes from `SNOWFLAKE_WORKER_ID`, defaulting to `0` for local single-instance development. |
 | Frontend | `web/` exists, but no package manifest or source files are currently present |
-| Database runtime | The app declares the PostgreSQL JDBC driver at runtime and `application.yml` configures an environment-driven datasource; JPA is available transitively through `matchfield-common`. Hibernate schema mode is `validate`. No migration library is declared and `resources/db/migration` is empty |
+| Database runtime | The app declares the PostgreSQL JDBC driver, Flyway starter, and Flyway PostgreSQL module; `application.yml` configures an environment-driven datasource, JPA is available transitively through `matchfield-common`, and Hibernate uses `validate`. Identity V1 is at `classpath:db/migration`; execution against a real DB is not verified yet |
 | CI/CD | `.github/` has no workflow files in the current repository |
 | External services | R2 and Resend are product plans; no verified adapters/configuration are currently present |
 
@@ -33,7 +33,7 @@ Matchfield is a multi-sport platform for discovering nearby teams/opponents and 
 | API | JSON REST over Spring MVC | Keep calls between modules in-process; do not use HTTP between modules in the same application |
 | Frontend | React + TypeScript + Vite | Product direction; not set up in `web/` yet |
 | Database | PostgreSQL 17 + PostGIS | Logical target documented in `database.md`; datasource and JDBC driver are configured, but no PostGIS setup is wired yet |
-| Migrations | Flyway is the recommended default for versioned SQL migrations | Not present in POMs; schema migration is not implemented |
+| Migrations | Flyway runs migrations at application startup | The starter and PostgreSQL module are declared in `matchfield-app`; identity V1 is at `matchfield-app/src/main/resources/db/migration`. Versions share one application-wide stream; execution against a real DB is not verified yet |
 | Persistence | Spring Data JPA/Hibernate for normal aggregate persistence, with explicit SQL/JDBC for spatial queries, locking, or specialized reports | Recommendation, not current implementation; keep repositories inside the owning module |
 | Authentication | Spring Security with short-lived JWT access tokens | Target only; JWT identifies the principal. Resolve mutable club/team permissions on the server |
 | Authorization | Scoped RBAC (`SYSTEM`, `CLUB`, `TEAM`) with role-permission grants in PostgreSQL | Logical schema is in `database.md`; cache invalidation required if grants are cached |
@@ -181,7 +181,7 @@ matchfield-activity/
 | `internal/adapter/out/persistence/` | ORM entities, Spring Data repository, mapper, and adapter implementing `ActivityStore`. This folder is optional until persistence is introduced. |
 | `internal/adapter/out/<integration>/` | Adapter for an external provider if this module owns that integration. Prefer a public API or outbox for another Matchfield module instead of importing its internals. |
 | `internal/config/` | Module-specific bean/configuration only when needed. Application-wide runtime wiring belongs to `matchfield-app` or infrastructure. |
-| `src/main/resources/` | Module-owned non-code resources. Put migrations here only after a migration tool/location convention is selected. |
+| `src/main/resources/` | Module-owned non-code resources. SQL migrations are managed centrally in `matchfield-app/src/main/resources/db/migration`; each migration still identifies its owning schema/module and uses one application-wide version stream. |
 | `src/test/java/` | Tests mirroring main packages: domain tests, use-case tests, then adapter/integration tests where useful. |
 | `src/test/resources/` | Test-only configuration and fixtures; never production secrets. |
 
@@ -331,7 +331,7 @@ The workflow files under `.github/workflows/` are manual-only placeholders. No c
 
 ## 8. Decisions still open
 
-- Choose and add a migration tool before the first database migration; Flyway is the current recommendation.
+- Verify identity V1 against local PostgreSQL/PostGIS; decide later whether production should run migrations as a separate deployment step.
 - Assign a unique worker ID to every instance before running multiple instances; dynamic worker leases/heartbeat/fencing are not implemented.
 - Decide the persistence pattern per module and how PostGIS queries are implemented.
 - Define which activity/result events are emitted and their transactional outbox contracts.

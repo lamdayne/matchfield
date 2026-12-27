@@ -16,7 +16,7 @@ This is the security target for the modular monolith. Security dependencies and 
 Scopes are `SYSTEM`, `CLUB`, and `TEAM`.
 
 - Role types and permission codes are defined by backend code and seeded. System administrators configure grants between existing roles and permissions in `identity.role_permission`.
-- `SYSTEM` role belongs to `app_user`; `CLUB` and `TEAM` roles belong to the matching membership row.
+- `SYSTEM` role belongs to `users`; `CLUB` and `TEAM` roles belong to the matching membership row.
 - Resolve target scope and resource ownership on the server. A request body or path ID is input, not proof that the user belongs to that scope.
 - Require account status `ACTIVE`. For club/team operations, require an `ACTIVE` membership for the exact target club/team, then verify that its role has the required permission in the same scope.
 - There is no implicit inheritance between scopes. A captain in Team A has no Team B or club permissions from that role.

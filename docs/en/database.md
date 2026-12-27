@@ -1,6 +1,6 @@
 # Matchfield — database design
 
-> Logical schema proposal for the Java/Maven modular monolith. This is a review document, not an executable migration.
+> Logical schema proposal for the Java/Maven modular monolith. The app declares the Flyway starter and PostgreSQL module; identity V1 SQL is centrally managed at `matchfield-app/src/main/resources/db/migration`. Execution against a real database is not verified yet; the other modules remain logical design.
 
 ## 1. Goals and assumptions
 
@@ -32,33 +32,35 @@
 | `admin` | `matchfield-admin` | Moderation cases and actions |
 | `platform` | `matchfield-infrastructure` | Idempotency and optional Snowflake worker leases |
 
-All business tables should have `created_at`; mutable tables should have `updated_at`. Do not add `deleted_at` by default. Use soft deletion only when history or relationships require it; handle privacy erasure/anonymization through an explicit policy.
+The account table is named `users` to avoid PostgreSQL's reserved `USER` keyword. ORM entities extending `BaseEntity` have the shared columns `created_at`, `updated_at`, `created_by`, `updated_by`, and `active`. The actor columns are `VARCHAR(100)` to match Java `BaseEntity` and may be NULL for migration/system-created records. `active` defaults to TRUE; set it to FALSE to soft-delete/hide a row from normal UI queries, and back to TRUE to restore it. `active` controls visibility only; it does not replace `status` or determine authorization. Tables that do not extend `BaseEntity` use the table-specific fields listed below. Handle personal-data erasure/anonymization through an explicit policy.
 
 ## 3. Main relationships
 
 ```mermaid
 erDiagram
-  APP_USER ||--|| USER_PROFILE : has
-  APP_USER ||--o{ CLUB_MEMBERSHIP : joins
+  USERS ||--|| USER_PROFILE : has
+  USERS ||--o{ CLUB_MEMBERSHIP : joins
   CLUB ||--o{ TEAM : contains
   TEAM ||--o{ TEAM_MEMBERSHIP : has
-  APP_USER ||--o{ TEAM_MEMBERSHIP : joins
+  USERS ||--o{ TEAM_MEMBERSHIP : joins
   SPORT ||--o{ SPORT_FORMAT : defines
   SPORT ||--o{ TEAM : classifies
   ACTIVITY ||--|{ ACTIVITY_SIDE : has
   TEAM ||--o{ ACTIVITY_SIDE : plays
   ACTIVITY ||--o{ RSVP : receives
-  APP_USER ||--o{ RSVP : responds
+  USERS ||--o{ RSVP : responds
   ACTIVITY ||--o{ FIXTURE : represents
   FIXTURE ||--o{ RESULT_SUBMISSION : receives
   FIXTURE ||--o{ TEAM_REVIEW : validates
   TEAM ||--o{ TEAM_REVIEW : writes_or_receives
-  APP_USER ||--o{ NOTIFICATION_INBOX : receives
+  USERS ||--o{ NOTIFICATION_INBOX : receives
 ```
 
 ## 4. Identity and RBAC (`identity`)
 
 Role types are defined by code and seeded. System administrators can configure grants for existing roles through `role_permission`; permission codes remain backend-defined so administrators cannot invent actions the application does not implement. There is no implicit inheritance between `SYSTEM`, `CLUB` and `TEAM`. Each user has one system role and each membership has one role in its own scope. A user can be captain of Team A, a member of Team B, and an administrator in a club.
+
+Role and permission names/descriptions are stored directly as English catalog text; `code` is the stable value used by authorization policy.
 
 Initial role types:
 
@@ -87,8 +89,8 @@ In Java, use separate `SystemRole`, `ClubRole`, `TeamRole` and `PermissionCode` 
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `scope` | `VARCHAR(16)` | No | `SYSTEM`, `CLUB` or `TEAM`; role scope |
 | `code` | `VARCHAR(48)` | No | Stable code, unique within scope, e.g. `CAPTAIN` |
-| `name_key` | `VARCHAR(120)` | No | Vietnamese/English translation key for role name |
-| `description_key` | `VARCHAR(160)` | Yes | Translation key for role description |
+| `name` | `VARCHAR(120)` | No | Directly stored role name; no translation key |
+| `description` | `VARCHAR(500)` | Yes | Directly stored role description; no translation key |
 | `is_protected` | `BOOLEAN` | No | `TRUE` for `SYSTEM_ADMIN`; UI cannot edit its permissions |
 | `is_assignable` | `BOOLEAN` | No | Whether the role can be assigned to users/memberships |
 | `created_at` | `TIMESTAMPTZ` | No | Seed/creation time |
@@ -103,8 +105,8 @@ Declare `UNIQUE (id, scope)` so related tables can use composite foreign keys to
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `scope` | `VARCHAR(16)` | No | `SYSTEM`, `CLUB` or `TEAM`; may map only to a role in the same scope |
 | `code` | `VARCHAR(120)` | No | Globally unique backend action code, e.g. `team.activity.create` |
-| `name_key` | `VARCHAR(120)` | No | Translation key for the admin UI label |
-| `description_key` | `VARCHAR(160)` | No | Translation key describing the effect of the permission |
+| `name` | `VARCHAR(120)` | No | Directly stored permission name; no translation key |
+| `description` | `VARCHAR(500)` | No | Directly stored description of the permission's effect |
 | `is_dangerous` | `BOOLEAN` | No | Marks a sensitive permission for warning/extra confirmation |
 | `is_assignable` | `BOOLEAN` | No | If false, grant only through a controlled seed/release |
 | `created_at` | `TIMESTAMPTZ` | No | Seed/creation time |
@@ -118,7 +120,7 @@ Declare `UNIQUE (id, scope)` to support scope-enforcing composite foreign keys.
 | `scope` | `VARCHAR(16)` | No | `SYSTEM`, `CLUB` or `TEAM`; must match both role and permission |
 | `role_id` | `BIGINT` | No | Composite FK `(role_id, scope)` → `identity.access_role(id, scope)`; part of composite primary key |
 | `permission_id` | `BIGINT` | No | Composite FK `(permission_id, scope)` → `identity.permission(id, scope)`; part of composite primary key |
-| `granted_by_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id`; NULL for migration-seeded grants |
+| `granted_by_user_id` | `BIGINT` | Yes | FK → `identity.users.id`; NULL for migration-seeded grants |
 | `created_at` | `TIMESTAMPTZ` | No | Time the permission was granted |
 
 The primary key is `(role_id, permission_id)`. Shared-scope composite foreign keys prevent a role and permission from different scopes being mapped. A row means the permission is granted; no row means deny. Revoking a grant deletes the mapping and writes an audit entry in `platform.audit_entry` in the same transaction.
@@ -143,7 +145,7 @@ Example initial permission catalog/grants:
 
 System administrators may change grants for role types through the UI. Grants apply to that role type across all clubs/teams. The permission catalog is backend-owned; administrators cannot create new action codes in the database.
 
-### `identity.app_user` — login account
+### `identity.users` — login account
 
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
@@ -151,22 +153,25 @@ System administrators may change grants for role types through the UI. Grants ap
 | `email` | `VARCHAR(320)` | Yes | Login/contact email; nullable when another provider is used |
 | `email_normalized` | `VARCHAR(320)` | Yes | Lowercase/trimmed lookup value; partial unique index when not NULL |
 | `email_verified_at` | `TIMESTAMPTZ` | Yes | Email verification time |
-| `phone_e164` | `VARCHAR(16)` | Yes | E.164 phone number; partial unique index if used for login |
+| `phone` | `VARCHAR(16)` | Yes | E.164 phone number; partial unique index if used for login |
 | `phone_verified_at` | `TIMESTAMPTZ` | Yes | Phone verification time |
-| `password_hash` | `VARCHAR(255)` | Yes | Argon2id/bcrypt hash; NULL for OAuth-only login |
+| `password` | `VARCHAR(255)` | Yes | Encoded Argon2id/bcrypt password hash, never plaintext; NULL for OAuth-only login |
 | `system_role_id` | `BIGINT` | No | Composite FK with `system_role_scope` → `identity.access_role(id, scope)` |
 | `system_role_scope` | `VARCHAR(16)` | No | Default `SYSTEM`; CHECK `system_role_scope = 'SYSTEM'`; discriminator limiting the account to a system role |
 | `status` | `VARCHAR(24)` | No | `PENDING`, `ACTIVE`, `SUSPENDED`, `CLOSED`; CHECK constraint |
 | `last_login_at` | `TIMESTAMPTZ` | Yes | Last login time for security review |
+| `created_by` | `VARCHAR(100)` | Yes | Creating principal, matching `BaseEntity`; NULL when there is no user actor |
+| `updated_by` | `VARCHAR(100)` | Yes | Most recent updating principal, matching `BaseEntity` |
 | `created_at` | `TIMESTAMPTZ` | No | Creation time |
 | `updated_at` | `TIMESTAMPTZ` | No | Last update time |
+| `active` | `BOOLEAN` | No | Defaults TRUE; FALSE soft-deletes/hides from UI and does not replace `status` |
 
 ### `identity.external_identity` — third-party login identity
 
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `provider` | `VARCHAR(32)` | No | E.g. `GOOGLE`, `APPLE`; CHECK against supported providers |
 | `provider_subject` | `VARCHAR(255)` | No | Provider subject/user ID; unique with `provider` |
 | `provider_email` | `VARCHAR(320)` | Yes | Email returned by provider, for comparison only |
@@ -179,7 +184,7 @@ System administrators may change grants for role types through the UI. Grants ap
 
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
-| `user_id` | `BIGINT` | No | PK/FK → `identity.app_user.id`; one-to-one with account |
+| `user_id` | `BIGINT` | No | PK/FK → `identity.users.id`; one-to-one with account |
 | `display_name` | `VARCHAR(80)` | No | Public display name |
 | `first_name` | `VARCHAR(80)` | Yes | Optional given name |
 | `last_name` | `VARCHAR(80)` | Yes | Optional family name |
@@ -198,7 +203,7 @@ System administrators may change grants for role types through the UI. Grants ap
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `sport_id` | `BIGINT` | No | FK → `catalog.sport.id`; unique with `user_id` |
 | `skill_level` | `VARCHAR(16)` | Yes | Self-reported `BEGINNER`, `INTERMEDIATE`, `ADVANCED`, `COMPETITIVE` |
 | `years_experience` | `NUMERIC(4,1)` | Yes | Self-reported experience in years, >= 0 |
@@ -212,7 +217,7 @@ System administrators may change grants for role types through the UI. Grants ap
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
-| `owner_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `owner_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `bucket_name` | `VARCHAR(100)` | No | R2 bucket name |
 | `object_key` | `VARCHAR(512)` | No | Immutable object key; unique with bucket |
 | `purpose` | `VARCHAR(32)` | No | E.g. `AVATAR`, `TEAM_LOGO`, `VENUE_PHOTO`, `EVIDENCE` |
@@ -261,7 +266,7 @@ System administrators may change grants for role types through the UI. Grants ap
 | `description` | `VARCHAR(1000)` | Yes | Directions, facilities, or notes |
 | `address_text` | `VARCHAR(300)` | No | Display address |
 | `location` | `geography(POINT,4326)` | No | WGS84 coordinates; add GiST index for nearby search |
-| `created_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `created_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `managed_by_club_id` | `BIGINT` | Yes | FK → `community.club.id`; managing club, if any |
 | `status` | `VARCHAR(16)` | No | `ACTIVE`, `HIDDEN`, `CLOSED` |
 | `created_at` | `TIMESTAMPTZ` | No | Creation time |
@@ -280,7 +285,7 @@ System administrators may change grants for role types through the UI. Grants ap
 | `logo_object_id` | `BIGINT` | Yes | FK → `user_data.stored_object.id` |
 | `visibility` | `VARCHAR(16)` | No | `PUBLIC`, `UNLISTED`, `PRIVATE` |
 | `join_policy` | `VARCHAR(16)` | No | `OPEN`, `APPROVAL`, `INVITE_ONLY` |
-| `created_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; original creator |
+| `created_by_user_id` | `BIGINT` | No | FK → `identity.users.id`; original creator |
 | `status` | `VARCHAR(16)` | No | `ACTIVE`, `SUSPENDED`, `ARCHIVED` |
 | `created_at` | `TIMESTAMPTZ` | No | Creation time |
 | `updated_at` | `TIMESTAMPTZ` | No | Last update time |
@@ -291,12 +296,12 @@ System administrators may change grants for role types through the UI. Grants ap
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `club_id` | `BIGINT` | No | FK → `community.club.id` |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; unique with `club_id` |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; unique with `club_id` |
 | `status` | `VARCHAR(16)` | No | `PENDING`, `ACTIVE`, `REJECTED`, `LEFT`, `REMOVED` |
 | `role_id` | `BIGINT` | No | Composite FK with `role_scope` → `identity.access_role(id, scope)`; normally points to `MEMBER` |
 | `role_scope` | `VARCHAR(16)` | No | Default `CLUB`; CHECK `role_scope = 'CLUB'`; discriminator limiting this membership to a club role |
 | `joined_at` | `TIMESTAMPTZ` | Yes | Time membership was approved |
-| `invited_by_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id` |
+| `invited_by_user_id` | `BIGINT` | Yes | FK → `identity.users.id` |
 | `created_at` | `TIMESTAMPTZ` | No | Application/request invitation time |
 | `updated_at` | `TIMESTAMPTZ` | No | Last update time |
 
@@ -327,7 +332,7 @@ System administrators may change grants for role types through the UI. Grants ap
 | `visibility` | `VARCHAR(16)` | No | `PUBLIC`, `UNLISTED`, `PRIVATE` |
 | `join_policy` | `VARCHAR(16)` | No | `OPEN`, `APPROVAL`, `INVITE_ONLY` |
 | `status` | `VARCHAR(16)` | No | `ACTIVE`, `SUSPENDED`, `ARCHIVED` |
-| `created_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `created_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `created_at` | `TIMESTAMPTZ` | No | Creation time |
 | `updated_at` | `TIMESTAMPTZ` | No | Last update time |
 
@@ -337,13 +342,13 @@ System administrators may change grants for role types through the UI. Grants ap
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `team_id` | `BIGINT` | No | FK → `community.team.id` |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; unique with `team_id` for effective membership |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; unique with `team_id` for effective membership |
 | `status` | `VARCHAR(16)` | No | `PENDING`, `ACTIVE`, `REJECTED`, `LEFT`, `REMOVED` |
 | `role_id` | `BIGINT` | No | Composite FK with `role_scope` → `identity.access_role(id, scope)`; normally points to `MEMBER` |
 | `role_scope` | `VARCHAR(16)` | No | Default `TEAM`; CHECK `role_scope = 'TEAM'`; discriminator limiting this membership to a team role |
 | `jersey_number` | `SMALLINT` | Yes | Optional jersey number, CHECK 0–99 |
 | `joined_at` | `TIMESTAMPTZ` | Yes | Time user joined the team |
-| `invited_by_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id` |
+| `invited_by_user_id` | `BIGINT` | Yes | FK → `identity.users.id` |
 | `created_at` | `TIMESTAMPTZ` | No | Request/invitation creation time |
 | `updated_at` | `TIMESTAMPTZ` | No | Last update time |
 | `ended_at` | `TIMESTAMPTZ` | Yes | Time user left or was removed |
@@ -354,8 +359,8 @@ A user may have active membership rows in multiple teams. Do not create a unique
 
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
-| `blocker_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; part of composite primary key |
-| `blocked_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; part of composite primary key; CHECK differs from blocker |
+| `blocker_user_id` | `BIGINT` | No | FK → `identity.users.id`; part of composite primary key |
+| `blocked_user_id` | `BIGINT` | No | FK → `identity.users.id`; part of composite primary key; CHECK differs from blocker |
 | `reason_code` | `VARCHAR(40)` | Yes | Internal reason code, not necessarily public |
 | `created_at` | `TIMESTAMPTZ` | No | Block time |
 
@@ -369,7 +374,7 @@ A user may have active membership rows in multiple teams. Do not create a unique
 | `activity_type` | `VARCHAR(24)` | No | `PRACTICE`, `FRIENDLY`, `OPEN_PLAY`, `COMPETITION` |
 | `sport_id` | `BIGINT` | No | FK → `catalog.sport.id` |
 | `sport_format_id` | `BIGINT` | Yes | FK → `catalog.sport_format.id` |
-| `created_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; organizer |
+| `created_by_user_id` | `BIGINT` | No | FK → `identity.users.id`; organizer |
 | `title` | `VARCHAR(160)` | No | Display title |
 | `description` | `VARCHAR(2000)` | Yes | Rules, requirements or notes |
 | `visibility` | `VARCHAR(16)` | No | `PUBLIC`, `UNLISTED`, `PRIVATE` |
@@ -402,7 +407,7 @@ A user may have active membership rows in multiple teams. Do not create a unique
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `activity_id` | `BIGINT` | No | FK → `activity.activity.id` |
-| `issued_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `issued_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `token_hash` | `CHAR(64)` | No | SHA-256 of a random token; never store raw token |
 | `expires_at` | `TIMESTAMPTZ` | Yes | Link expiry |
 | `max_uses` | `INTEGER` | Yes | Maximum redemptions; NULL means unlimited |
@@ -416,7 +421,7 @@ A user may have active membership rows in multiple teams. Do not create a unique
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `activity_id` | `BIGINT` | No | FK → `activity.activity.id` |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; unique with activity |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; unique with activity |
 | `activity_side_id` | `BIGINT` | Yes | FK → `activity.activity_side.id`; selected side, NULL before sides are assigned |
 | `status` | `VARCHAR(16)` | No | `GOING`, `WAITLISTED`, `DECLINED`, `CANCELLED` |
 | `responded_at` | `TIMESTAMPTZ` | No | Most recent response time |
@@ -429,10 +434,10 @@ A user may have active membership rows in multiple teams. Do not create a unique
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
 | `activity_id` | `BIGINT` | No | FK → `activity.activity.id`; part of composite primary key |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; part of composite primary key |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; part of composite primary key |
 | `activity_side_id` | `BIGINT` | Yes | Side the user actually played on |
 | `status` | `VARCHAR(16)` | No | `PRESENT`, `NO_SHOW`, `EXCUSED` |
-| `marked_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; person who marked attendance |
+| `marked_by_user_id` | `BIGINT` | No | FK → `identity.users.id`; person who marked attendance |
 | `marked_at` | `TIMESTAMPTZ` | No | Marking time |
 | `note` | `VARCHAR(300)` | Yes | Absence or correction note |
 
@@ -441,7 +446,7 @@ A user may have active membership rows in multiple teams. Do not create a unique
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `activity_id` | `BIGINT` | No | FK → `activity.activity.id` |
 | `starts_at` | `TIMESTAMPTZ` | No | Start of accepted slot |
 | `ends_at` | `TIMESTAMPTZ` | No | End of slot; CHECK greater than start |
@@ -474,7 +479,7 @@ Use this table to warn about overlapping schedules. Add a PostgreSQL exclusion c
 | `challenged_team_id` | `BIGINT` | Yes | FK → `community.team.id`; NULL means an open challenge for a suitable team |
 | `sport_id` | `BIGINT` | No | FK → `catalog.sport.id` |
 | `sport_format_id` | `BIGINT` | Yes | FK → `catalog.sport_format.id` |
-| `created_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; creator must be authorized for the team |
+| `created_by_user_id` | `BIGINT` | No | FK → `identity.users.id`; creator must be authorized for the team |
 | `preferred_starts_at` | `TIMESTAMPTZ` | Yes | Preferred time; may be NULL while teams discuss scheduling |
 | `preferred_ends_at` | `TIMESTAMPTZ` | Yes | Preferred end time |
 | `venue_id` | `BIGINT` | Yes | FK → `catalog.venue.id`; suggested venue |
@@ -493,7 +498,7 @@ Use this table to warn about overlapping schedules. Add a PostgreSQL exclusion c
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `challenge_id` | `BIGINT` | No | FK → `matchmaking.challenge.id` |
 | `proposed_by_team_id` | `BIGINT` | No | FK → `community.team.id` |
-| `proposed_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `proposed_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `starts_at` | `TIMESTAMPTZ` | No | Proposed start time |
 | `ends_at` | `TIMESTAMPTZ` | No | Proposed end time; CHECK greater than start |
 | `venue_id` | `BIGINT` | Yes | FK → `catalog.venue.id` |
@@ -508,7 +513,7 @@ Use this table to warn about overlapping schedules. Add a PostgreSQL exclusion c
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `team_id` | `BIGINT` | No | FK → `community.team.id`; code-issuing team |
-| `created_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `created_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `code_hmac` | `CHAR(64)` | No | HMAC-SHA256 of the code using a server secret; unique; never store raw code |
 | `sport_id` | `BIGINT` | No | FK → `catalog.sport.id` |
 | `sport_format_id` | `BIGINT` | Yes | FK → `catalog.sport_format.id` |
@@ -529,7 +534,7 @@ Use a high-entropy, readable code (recommended: at least 8 characters), rate-lim
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `match_code_id` | `BIGINT` | No | FK → `matchmaking.match_code.id` |
 | `requesting_team_id` | `BIGINT` | No | FK → `community.team.id`; must differ from issuing team |
-| `requested_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; person who submitted code |
+| `requested_by_user_id` | `BIGINT` | No | FK → `identity.users.id`; person who submitted code |
 | `status` | `VARCHAR(16)` | No | `PENDING`, `ACCEPTED`, `DECLINED`, `CANCELLED`, `EXPIRED` |
 | `challenge_id` | `BIGINT` | Yes | FK → `matchmaking.challenge.id`; created on successful match |
 | `created_at` | `TIMESTAMPTZ` | No | Code submission time |
@@ -546,7 +551,7 @@ Use a high-entropy, readable code (recommended: at least 8 characters), rate-lim
 | `description` | `VARCHAR(3000)` | Yes | Rules and description |
 | `sport_id` | `BIGINT` | No | FK → `catalog.sport.id` |
 | `sport_format_id` | `BIGINT` | Yes | FK → `catalog.sport_format.id` |
-| `organizer_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `organizer_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `organizer_club_id` | `BIGINT` | Yes | FK → `community.club.id` |
 | `starts_at` | `TIMESTAMPTZ` | Yes | Start date/time |
 | `ends_at` | `TIMESTAMPTZ` | Yes | End date/time |
@@ -579,7 +584,7 @@ Use a high-entropy, readable code (recommended: at least 8 characters), rate-lim
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
 | `fixture_id` | `BIGINT` | No | FK → `competition.fixture.id`; part of composite primary key |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; part of composite primary key |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; part of composite primary key |
 | `side_number` | `SMALLINT` | No | 1 or 2; side played for |
 | `team_id` | `BIGINT` | Yes | FK → `community.team.id`; team snapshot at match time |
 | `attendance_status` | `VARCHAR(16)` | No | `EXPECTED`, `PRESENT`, `NO_SHOW`, `EXCUSED` |
@@ -591,7 +596,7 @@ Use a high-entropy, readable code (recommended: at least 8 characters), rate-lim
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `fixture_id` | `BIGINT` | No | FK → `competition.fixture.id` |
-| `submitted_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `submitted_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `submitting_team_id` | `BIGINT` | Yes | FK → `community.team.id`; reporting side |
 | `score_data` | `JSONB` | No | Per-set/period scores; validate by sport format, e.g. `[{"set":1,"a":21,"b":18}]` |
 | `reported_winner_side` | `SMALLINT` | Yes | 1, 2, or NULL for a tie |
@@ -610,8 +615,8 @@ Billing tracks friendly-match expenses; it is not an in-app payment ledger. If t
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `activity_id` | `BIGINT` | No | FK → `activity.activity.id` |
-| `created_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
-| `paid_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; person who advanced the money |
+| `created_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
+| `paid_by_user_id` | `BIGINT` | No | FK → `identity.users.id`; person who advanced the money |
 | `category` | `VARCHAR(24)` | No | `VENUE`, `EQUIPMENT`, `REFRESHMENT`, `OTHER` |
 | `description` | `VARCHAR(300)` | No | Expense description |
 | `amount_minor` | `BIGINT` | No | VND amount, >= 0 |
@@ -626,7 +631,7 @@ Billing tracks friendly-match expenses; it is not an in-app payment ledger. If t
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
 | `expense_id` | `BIGINT` | No | FK → `billing.expense.id`; part of composite primary key |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; part of composite primary key |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; part of composite primary key |
 | `share_amount_minor` | `BIGINT` | No | User's share, >= 0 |
 | `status` | `VARCHAR(16)` | No | `OWED`, `SETTLED`, `WAIVED` |
 | `updated_at` | `TIMESTAMPTZ` | No | Last share update time |
@@ -639,8 +644,8 @@ When an expense becomes `CONFIRMED`, application/database transaction rules must
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `expense_id` | `BIGINT` | No | FK → `billing.expense.id` |
-| `from_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; payer |
-| `to_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; recipient |
+| `from_user_id` | `BIGINT` | No | FK → `identity.users.id`; payer |
+| `to_user_id` | `BIGINT` | No | FK → `identity.users.id`; recipient |
 | `amount_minor` | `BIGINT` | No | VND amount being recorded |
 | `method` | `VARCHAR(24)` | No | `CASH`, `BANK_TRANSFER`, `OTHER`; do not store card data |
 | `status` | `VARCHAR(16)` | No | `PENDING`, `CONFIRMED`, `REJECTED`, `CANCELLED` |
@@ -655,7 +660,7 @@ When an expense becomes `CONFIRMED`, application/database transaction rules must
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
 | `fixture_id` | `BIGINT` | No | FK → `competition.fixture.id`; part of composite primary key |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; part of composite primary key |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; part of composite primary key |
 | `decision` | `VARCHAR(16)` | No | `CONFIRM`, `DISPUTE`, `ABSTAIN` |
 | `result_submission_id` | `BIGINT` | Yes | FK → `competition.result_submission.id`; result being answered |
 | `comment` | `VARCHAR(1000)` | Yes | Dispute reason/note |
@@ -669,7 +674,7 @@ When an expense becomes `CONFIRMED`, application/database transaction rules must
 | `fixture_id` | `BIGINT` | No | FK → `competition.fixture.id` |
 | `reviewer_team_id` | `BIGINT` | No | FK → `community.team.id`; reviewing team |
 | `reviewed_team_id` | `BIGINT` | No | FK → `community.team.id`; reviewed team; must differ from reviewer |
-| `submitted_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; representative submitting review |
+| `submitted_by_user_id` | `BIGINT` | No | FK → `identity.users.id`; representative submitting review |
 | `overall_rating` | `SMALLINT` | No | Overall score 1–5 |
 | `sportsmanship_rating` | `SMALLINT` | Yes | Sportsmanship score 1–5 |
 | `punctuality_rating` | `SMALLINT` | Yes | Punctuality score 1–5 |
@@ -687,8 +692,8 @@ Unique `(fixture_id, reviewer_team_id, reviewed_team_id)` so one team reviews th
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `fixture_id` | `BIGINT` | No | FK → `competition.fixture.id`; fixture must be verified |
-| `reviewer_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; must be a participant |
-| `reviewed_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; must differ from reviewer and share fixture |
+| `reviewer_user_id` | `BIGINT` | No | FK → `identity.users.id`; must be a participant |
+| `reviewed_user_id` | `BIGINT` | No | FK → `identity.users.id`; must differ from reviewer and share fixture |
 | `rating` | `SMALLINT` | Yes | 1–5 feedback; NULL for issue report only |
 | `tags` | `JSONB` | No | Allowlisted tags such as `GOOD_SPORTSMANSHIP`; validate against an allowlist |
 | `comment` | `VARCHAR(1000)` | Yes | Private feedback |
@@ -709,7 +714,7 @@ Unique `(fixture_id, reviewer_user_id, reviewed_user_id)`. Individual ratings ar
 | `points_delta` | `NUMERIC(8,2)` | No | Positive or negative point adjustment |
 | `reason` | `VARCHAR(500)` | No | Explainable reason for user/admin |
 | `reverses_event_id` | `BIGINT` | Yes | Self-FK to reversed event; never edit/delete original event |
-| `created_by_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id`; NULL for automatic events |
+| `created_by_user_id` | `BIGINT` | Yes | FK → `identity.users.id`; NULL for automatic events |
 | `created_at` | `TIMESTAMPTZ` | No | Ledger event time |
 
 Use a partial unique index so one source emits at most one event of a given type. Compute current reputation from the ledger or a rebuildable projection. Recovery uses a new positive or reversal event; never rewrite history.
@@ -735,11 +740,11 @@ The snapshot can be rebuilt from reviews and the event ledger. Show match/review
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `fixture_id` | `BIGINT` | Yes | FK → `competition.fixture.id`; may be NULL for review/account disputes |
 | `team_review_id` | `BIGINT` | Yes | FK → `trust.team_review.id` |
-| `opened_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `opened_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `category` | `VARCHAR(32)` | No | `WRONG_RESULT`, `NO_SHOW`, `ABUSIVE_BEHAVIOR`, `FAKE_REVIEW`, `OTHER` |
 | `description` | `VARCHAR(2000)` | No | Complaint details |
 | `status` | `VARCHAR(16)` | No | `OPEN`, `UNDER_REVIEW`, `RESOLVED`, `REJECTED`, `CLOSED` |
-| `assigned_admin_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id` |
+| `assigned_admin_user_id` | `BIGINT` | Yes | FK → `identity.users.id` |
 | `resolution_code` | `VARCHAR(40)` | Yes | Structured outcome code |
 | `resolution_note` | `VARCHAR(2000)` | Yes | Explanation to involved parties |
 | `created_at` | `TIMESTAMPTZ` | No | Dispute opening time |
@@ -751,7 +756,7 @@ The snapshot can be rebuilt from reviews and the event ledger. Show match/review
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `dispute_id` | `BIGINT` | No | FK → `trust.dispute.id` |
-| `submitted_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `submitted_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `stored_object_id` | `BIGINT` | Yes | FK → `user_data.stored_object.id`; private R2 evidence |
 | `note` | `VARCHAR(1000)` | Yes | Evidence explanation |
 | `created_at` | `TIMESTAMPTZ` | No | Submission time |
@@ -780,7 +785,7 @@ The snapshot can be rebuilt from reviews and the event ledger. Show match/review
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `outbox_event_id` | `BIGINT` | Yes | FK → `notification.outbox_event.id`; source event if applicable |
 | `category` | `VARCHAR(40)` | No | `ACTIVITY`, `TEAM`, `MATCH`, `BILLING`, `SYSTEM` |
 | `title_key` | `VARCHAR(160)` | No | Vietnamese/English title translation key |
@@ -813,7 +818,7 @@ Use unique `(inbox_id, channel)` if each notification is sent once per channel; 
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `provider` | `VARCHAR(16)` | No | `WEB_PUSH`, `FCM`, `APNS` |
 | `endpoint` | `TEXT` | No | Encrypted endpoint/token; unique |
 | `public_key` | `VARCHAR(255)` | Yes | Web Push public key |
@@ -828,7 +833,7 @@ Use unique `(inbox_id, channel)` if each notification is sent once per channel; 
 
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; part of composite primary key |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; part of composite primary key |
 | `category` | `VARCHAR(40)` | No | Notification category |
 | `channel` | `VARCHAR(16)` | No | `IN_APP`, `EMAIL`, `PUSH` |
 | `enabled` | `BOOLEAN` | No | Whether the user allows this category/channel |
@@ -841,13 +846,13 @@ Use unique `(inbox_id, channel)` if each notification is sent once per channel; 
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
-| `reported_by_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id`; NULL for automatic detection |
+| `reported_by_user_id` | `BIGINT` | Yes | FK → `identity.users.id`; NULL for automatic detection |
 | `target_type` | `VARCHAR(40)` | No | `USER`, `TEAM`, `CLUB`, `ACTIVITY`, `REVIEW`, `MESSAGE` |
 | `target_id` | `BIGINT` | No | Target ID; validate against target type in admin module |
 | `reason_code` | `VARCHAR(40)` | No | Structured violation code |
 | `description` | `VARCHAR(2000)` | Yes | Reporter's explanation |
 | `status` | `VARCHAR(16)` | No | `OPEN`, `IN_REVIEW`, `ACTIONED`, `DISMISSED`, `APPEALED` |
-| `assigned_admin_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id` |
+| `assigned_admin_user_id` | `BIGINT` | Yes | FK → `identity.users.id` |
 | `created_at` | `TIMESTAMPTZ` | No | Case opening time |
 | `updated_at` | `TIMESTAMPTZ` | No | Last update time |
 | `closed_at` | `TIMESTAMPTZ` | Yes | Close time |
@@ -858,7 +863,7 @@ Use unique `(inbox_id, channel)` if each notification is sent once per channel; 
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
 | `case_id` | `BIGINT` | No | FK → `admin.moderation_case.id` |
-| `admin_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `admin_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `action_type` | `VARCHAR(32)` | No | `WARN`, `HIDE_CONTENT`, `SUSPEND_USER`, `SUSPEND_TEAM`, `RESTORE`, `DISMISS` |
 | `target_type` | `VARCHAR(40)` | No | Affected object type |
 | `target_id` | `BIGINT` | No | Affected object ID |
@@ -871,7 +876,7 @@ Use unique `(inbox_id, channel)` if each notification is sent once per channel; 
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
-| `principal_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id`; NULL for unauthenticated endpoint |
+| `principal_user_id` | `BIGINT` | Yes | FK → `identity.users.id`; NULL for unauthenticated endpoint |
 | `operation` | `VARCHAR(120)` | No | Stable operation/route name |
 | `idempotency_key` | `VARCHAR(200)` | No | Client key; unique per principal and operation |
 | `request_hash` | `CHAR(64)` | No | Hash of canonical request to detect key reuse with a different request |
@@ -900,7 +905,7 @@ For a single instance, use a managed static worker ID and omit this table. With 
 | Field | PostgreSQL type | Nullable? | Purpose |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake primary key |
-| `actor_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id`; NULL for system operation |
+| `actor_user_id` | `BIGINT` | Yes | FK → `identity.users.id`; NULL for system operation |
 | `action` | `VARCHAR(120)` | No | Action such as `role.granted`, `account.suspended` |
 | `target_type` | `VARCHAR(60)` | No | Target object type |
 | `target_id` | `BIGINT` | Yes | Target ID; NULL when not applicable |
@@ -912,9 +917,9 @@ For a single instance, use a managed static worker ID and omit this table. With 
 
 ### Recommended constraints and unique keys
 
-- `app_user.email_normalized` and `phone_e164`: partial unique indexes when not NULL; normalize before storage.
+- `users.email_normalized` and `phone`: partial unique indexes when not NULL; normalize before storage.
 - `access_role(scope, code)` and `permission.code` are unique. `role_permission(role_id, permission_id)` is the composite primary key. Composite FKs `(role_id, scope)` and `(permission_id, scope)` require role and permission to share a scope.
-- `external_identity(provider, provider_subject)` is unique. Composite FKs `(system_role_id, system_role_scope)` on `app_user`, `(role_id, role_scope)` on `club_membership`, and `(role_id, role_scope)` on `team_membership` enforce the matching role scope. Each discriminator has a fixed `SYSTEM`, `CLUB`, or `TEAM` CHECK.
+- `external_identity(provider, provider_subject)` is unique. Composite FKs `(system_role_id, system_role_scope)` on `users`, `(role_id, role_scope)` on `club_membership`, and `(role_id, role_scope)` on `team_membership` enforce the matching role scope. Each discriminator has a fixed `SYSTEM`, `CLUB`, or `TEAM` CHECK.
 - `club_membership(club_id, user_id)` and `team_membership(team_id, user_id)` must not have duplicate effective memberships; preserve history through status/end time.
 - Partial unique indexes ensure at most one `ACTIVE` `OWNER` membership per club/team. Transfer ownership in one transaction and write an audit entry.
 - `team(sport_id, sport_format_id)` is not unique because multiple teams can play the same sport/format.

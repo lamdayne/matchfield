@@ -1,6 +1,6 @@
 # Matchfield — thiết kế cơ sở dữ liệu
 
-> Bản thiết kế logic cho modular monolith Java/Maven. Đây là tài liệu để review trước khi viết migration; chưa phải migration chạy trực tiếp.
+> Bản thiết kế logic cho modular monolith Java/Maven. App đã khai báo Flyway starter và module PostgreSQL; SQL V1 identity được quản lý tập trung tại `matchfield-app/src/main/resources/db/migration`. Chưa xác minh migration chạy trên DB thật; các module còn lại vẫn là thiết kế logic.
 
 ## 1. Mục tiêu và giả định
 
@@ -32,33 +32,35 @@
 | `admin` | `matchfield-admin` | Hồ sơ kiểm duyệt và hành động quản trị |
 | `platform` | `matchfield-infrastructure` | Idempotency và lease cấp worker ID cho Snowflake khi cần cấp động |
 
-Mọi bảng nghiệp vụ nên có `created_at`; bảng được sửa nên có `updated_at`. Những cột này được ghi rõ trong từng bảng bên dưới. Không thêm `deleted_at` mặc định: chỉ dùng soft delete nếu cần giữ quan hệ/lịch sử; dữ liệu riêng tư có quy trình xóa hoặc ẩn danh riêng.
+Tên bảng tài khoản là `users` để tránh trùng từ khóa `USER` của PostgreSQL. Các ORM entity extends `BaseEntity` có các cột dùng chung `created_at`, `updated_at`, `created_by`, `updated_by`, `active`. Hai cột actor là `VARCHAR(100)` theo Java `BaseEntity` và có thể NULL khi thao tác do migration/hệ thống tạo. `active` mặc định TRUE; đặt FALSE để soft delete/ẩn khỏi truy vấn UI thông thường, đặt lại TRUE để khôi phục. `active` chỉ điều khiển ẩn/hiện, không thay thế `status` hay quyết định quyền truy cập. Bảng không extends `BaseEntity` dùng các cột riêng được liệt kê ở từng bảng. Dữ liệu cá nhân cần xóa/ẩn danh vẫn theo policy riêng.
 
 ## 3. Quan hệ chính
 
 ```mermaid
 erDiagram
-  APP_USER ||--|| USER_PROFILE : has
-  APP_USER ||--o{ CLUB_MEMBERSHIP : joins
+  USERS ||--|| USER_PROFILE : has
+  USERS ||--o{ CLUB_MEMBERSHIP : joins
   CLUB ||--o{ TEAM : contains
   TEAM ||--o{ TEAM_MEMBERSHIP : has
-  APP_USER ||--o{ TEAM_MEMBERSHIP : joins
+  USERS ||--o{ TEAM_MEMBERSHIP : joins
   SPORT ||--o{ SPORT_FORMAT : defines
   SPORT ||--o{ TEAM : classifies
   ACTIVITY ||--|{ ACTIVITY_SIDE : has
   TEAM ||--o{ ACTIVITY_SIDE : plays
   ACTIVITY ||--o{ RSVP : receives
-  APP_USER ||--o{ RSVP : responds
+  USERS ||--o{ RSVP : responds
   ACTIVITY ||--o{ FIXTURE : represents
   FIXTURE ||--o{ RESULT_SUBMISSION : receives
   FIXTURE ||--o{ TEAM_REVIEW : validates
   TEAM ||--o{ TEAM_REVIEW : writes_or_receives
-  APP_USER ||--o{ NOTIFICATION_INBOX : receives
+  USERS ||--o{ NOTIFICATION_INBOX : receives
 ```
 
 ## 4. Identity và RBAC (`identity`)
 
 Role type được định nghĩa cố định bằng migration/seed; system admin cấu hình được permission của từng role qua dữ liệu `role_permission`. Các permission code vẫn do backend định nghĩa để không cho admin tạo quyền mà code chưa biết thực thi. Không có kế thừa ngầm giữa system, club và team. Mỗi user có một system role; mỗi membership có một role trong scope đó. Một user có thể là captain ở đội A, member ở đội B và admin ở một CLB khác.
+
+Tên và mô tả role/permission được lưu trực tiếp bằng tiếng Anh trong catalog; `code` mới là giá trị ổn định dùng trong policy.
 
 Role code ban đầu đề xuất:
 
@@ -87,8 +89,8 @@ Trong Java, khai báo enum/constant riêng `SystemRole`, `ClubRole`, `TeamRole` 
 | `id` | `BIGINT` | No | Snowflake PK |
 | `scope` | `VARCHAR(16)` | No | `SYSTEM`, `CLUB`, `TEAM`; scope role |
 | `code` | `VARCHAR(48)` | No | Code ổn định; unique cùng `scope`, ví dụ `CAPTAIN` |
-| `name_key` | `VARCHAR(120)` | No | Translation key tên role cho vi/en |
-| `description_key` | `VARCHAR(160)` | Yes | Translation key mô tả role |
+| `name` | `VARCHAR(120)` | No | Tên role lưu trực tiếp, không dùng translation key |
+| `description` | `VARCHAR(500)` | Yes | Mô tả role lưu trực tiếp, không dùng translation key |
 | `is_protected` | `BOOLEAN` | No | `TRUE` với `SYSTEM_ADMIN`; UI không cho sửa quyền role này |
 | `is_assignable` | `BOOLEAN` | No | Có cho phép gán role này cho user/membership không |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm seed/tạo |
@@ -103,8 +105,8 @@ Khai báo `UNIQUE (id, scope)` để các bảng liên quan có thể dùng comp
 | `id` | `BIGINT` | No | Snowflake PK |
 | `scope` | `VARCHAR(16)` | No | `SYSTEM`, `CLUB`, `TEAM`; chỉ map vào role cùng scope |
 | `code` | `VARCHAR(120)` | No | Code unique toàn hệ thống, ví dụ `team.activity.create`; backend dùng code này để authorize |
-| `name_key` | `VARCHAR(120)` | No | Translation key tên quyền trong admin UI |
-| `description_key` | `VARCHAR(160)` | No | Translation key giải thích tác động của quyền |
+| `name` | `VARCHAR(120)` | No | Tên quyền lưu trực tiếp, không dùng translation key |
+| `description` | `VARCHAR(500)` | No | Mô tả tác động của quyền lưu trực tiếp |
 | `is_dangerous` | `BOOLEAN` | No | Đánh dấu quyền nhạy cảm để UI cảnh báo/xác nhận thêm |
 | `is_assignable` | `BOOLEAN` | No | Nếu false, permission chỉ được cấp qua seed/release có kiểm soát |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm seed/tạo |
@@ -118,7 +120,7 @@ Khai báo `UNIQUE (id, scope)` để các bảng liên quan có thể dùng comp
 | `scope` | `VARCHAR(16)` | No | `SYSTEM`, `CLUB` hoặc `TEAM`; phải khớp scope của role và permission |
 | `role_id` | `BIGINT` | No | FK ghép `(role_id, scope)` → `identity.access_role(id, scope)`; một phần composite PK |
 | `permission_id` | `BIGINT` | No | FK ghép `(permission_id, scope)` → `identity.permission(id, scope)`; một phần composite PK |
-| `granted_by_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id`; NULL cho mapping được seed bằng migration |
+| `granted_by_user_id` | `BIGINT` | Yes | FK → `identity.users.id`; NULL cho mapping được seed bằng migration |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm permission được bật |
 
 PK là `(role_id, permission_id)`. Hai composite FK dùng chung `scope` nên database từ chối mapping role và permission khác scope. Một row nghĩa là role được phép thực hiện permission; thiếu row nghĩa là deny. Khi tắt quyền, xóa mapping và ghi hành động vào `platform.audit_entry` trong cùng transaction.
@@ -143,7 +145,7 @@ Ví dụ permission catalog/ma trận mặc định trước khi admin tùy ch�
 
 System admin có thể bật/tắt các mapping trong UI; đây là policy toàn hệ thống theo role type và áp dụng cho mọi CLB/đội. Permission catalog do backend cung cấp, admin không tự tạo action code mới trong DB.
 
-### `identity.app_user` — tài khoản gốc
+### `identity.users` — tài khoản gốc
 
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
@@ -151,22 +153,25 @@ System admin có thể bật/tắt các mapping trong UI; đây là policy toàn
 | `email` | `VARCHAR(320)` | Yes | Email chuẩn hóa để đăng nhập/nhận tin; nullable nếu login chỉ bằng provider khác |
 | `email_normalized` | `VARCHAR(320)` | Yes | Email lowercase/trim dùng unique lookup; unique partial index khi khác NULL |
 | `email_verified_at` | `TIMESTAMPTZ` | Yes | Thời điểm xác minh email |
-| `phone_e164` | `VARCHAR(16)` | Yes | Số điện thoại dạng E.164; unique partial index nếu dùng đăng nhập bằng số |
+| `phone` | `VARCHAR(16)` | Yes | Số điện thoại dạng E.164; unique partial index nếu dùng đăng nhập bằng số |
 | `phone_verified_at` | `TIMESTAMPTZ` | Yes | Thời điểm xác minh số điện thoại |
-| `password_hash` | `VARCHAR(255)` | Yes | Hash mật khẩu từ Argon2id/bcrypt; NULL nếu chỉ đăng nhập OAuth |
+| `password` | `VARCHAR(255)` | Yes | Hash đã encode bằng Argon2id/bcrypt, không bao giờ lưu plaintext; NULL nếu chỉ đăng nhập OAuth |
 | `system_role_id` | `BIGINT` | No | FK ghép với `system_role_scope` → `identity.access_role(id, scope)` |
 | `system_role_scope` | `VARCHAR(16)` | No | Mặc định `SYSTEM`; CHECK `system_role_scope = 'SYSTEM'`; cột discriminator để DB bảo đảm tài khoản chỉ nhận system role |
 | `status` | `VARCHAR(24)` | No | `PENDING`, `ACTIVE`, `SUSPENDED`, `CLOSED`; CHECK constraint |
 | `last_login_at` | `TIMESTAMPTZ` | Yes | Lần đăng nhập cuối, phục vụ bảo mật |
+| `created_by` | `VARCHAR(100)` | Yes | Principal tạo bản ghi, khớp `BaseEntity`; NULL nếu không có actor user |
+| `updated_by` | `VARCHAR(100)` | Yes | Principal cập nhật gần nhất, khớp `BaseEntity` |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm tạo |
 | `updated_at` | `TIMESTAMPTZ` | No | Lần cập nhật cuối |
+| `active` | `BOOLEAN` | No | Mặc định TRUE; FALSE là soft delete/ẩn khỏi UI, không thay thế `status` |
 
 ### `identity.external_identity` — tài khoản đăng nhập bên thứ ba
 
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `provider` | `VARCHAR(32)` | No | Ví dụ `GOOGLE`, `APPLE`; CHECK theo provider hỗ trợ |
 | `provider_subject` | `VARCHAR(255)` | No | Subject/user ID do provider cấp; unique cùng `provider` |
 | `provider_email` | `VARCHAR(320)` | Yes | Email provider trả về, chỉ để đối chiếu |
@@ -181,7 +186,7 @@ Role type được seed sẵn và không tạo tùy ý từ admin UI. Ghi thay �
 
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
-| `user_id` | `BIGINT` | No | PK/FK → `identity.app_user.id`; 1-1 với tài khoản |
+| `user_id` | `BIGINT` | No | PK/FK → `identity.users.id`; 1-1 với tài khoản |
 | `display_name` | `VARCHAR(80)` | No | Tên hiển thị công khai |
 | `first_name` | `VARCHAR(80)` | Yes | Tên cá nhân, tùy chọn |
 | `last_name` | `VARCHAR(80)` | Yes | Họ, tùy chọn |
@@ -200,7 +205,7 @@ Role type được seed sẵn và không tạo tùy ý từ admin UI. Ghi thay �
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `sport_id` | `BIGINT` | No | FK → `catalog.sport.id`; unique với `user_id` |
 | `skill_level` | `VARCHAR(16)` | Yes | `BEGINNER`, `INTERMEDIATE`, `ADVANCED`, `COMPETITIVE`; do user tự khai báo |
 | `years_experience` | `NUMERIC(4,1)` | Yes | Số năm kinh nghiệm tự khai báo, >= 0 |
@@ -214,7 +219,7 @@ Role type được seed sẵn và không tạo tùy ý từ admin UI. Ghi thay �
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
-| `owner_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `owner_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `bucket_name` | `VARCHAR(100)` | No | Bucket R2 chứa file |
 | `object_key` | `VARCHAR(512)` | No | Key bất biến của object; unique cùng bucket |
 | `purpose` | `VARCHAR(32)` | No | `AVATAR`, `TEAM_LOGO`, `VENUE_PHOTO`, `EVIDENCE`, v.v. |
@@ -263,7 +268,7 @@ Role type được seed sẵn và không tạo tùy ý từ admin UI. Ghi thay �
 | `description` | `VARCHAR(1000)` | Yes | Ghi chú đường vào, tiện ích hoặc hướng dẫn |
 | `address_text` | `VARCHAR(300)` | No | Địa chỉ hiển thị |
 | `location` | `geography(POINT,4326)` | No | Tọa độ WGS84; tạo GiST index cho tìm quanh đây |
-| `created_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `created_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `managed_by_club_id` | `BIGINT` | Yes | FK → `community.club.id`; CLB quản lý địa điểm nếu có |
 | `status` | `VARCHAR(16)` | No | `ACTIVE`, `HIDDEN`, `CLOSED` |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm tạo |
@@ -282,7 +287,7 @@ Role type được seed sẵn và không tạo tùy ý từ admin UI. Ghi thay �
 | `logo_object_id` | `BIGINT` | Yes | FK → `user_data.stored_object.id` |
 | `visibility` | `VARCHAR(16)` | No | `PUBLIC`, `UNLISTED`, `PRIVATE` |
 | `join_policy` | `VARCHAR(16)` | No | `OPEN`, `APPROVAL`, `INVITE_ONLY` |
-| `created_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; người tạo ban đầu |
+| `created_by_user_id` | `BIGINT` | No | FK → `identity.users.id`; người tạo ban đầu |
 | `status` | `VARCHAR(16)` | No | `ACTIVE`, `SUSPENDED`, `ARCHIVED` |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm tạo |
 | `updated_at` | `TIMESTAMPTZ` | No | Lần cập nhật cuối |
@@ -293,12 +298,12 @@ Role type được seed sẵn và không tạo tùy ý từ admin UI. Ghi thay �
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
 | `club_id` | `BIGINT` | No | FK → `community.club.id` |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; unique cùng `club_id` |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; unique cùng `club_id` |
 | `status` | `VARCHAR(16)` | No | `PENDING`, `ACTIVE`, `REJECTED`, `LEFT`, `REMOVED` |
 | `role_id` | `BIGINT` | No | FK ghép với `role_scope` → `identity.access_role(id, scope)`; mặc định trỏ tới role `MEMBER` |
 | `role_scope` | `VARCHAR(16)` | No | Mặc định `CLUB`; CHECK `role_scope = 'CLUB'`; discriminator để DB chỉ chấp nhận club role |
 | `joined_at` | `TIMESTAMPTZ` | Yes | Thời điểm membership được duyệt |
-| `invited_by_user_id` | `BIGINT` | Yes | Người mời, FK → `identity.app_user.id` |
+| `invited_by_user_id` | `BIGINT` | Yes | Người mời, FK → `identity.users.id` |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm gửi đơn/gửi lời mời |
 | `updated_at` | `TIMESTAMPTZ` | No | Lần cập nhật cuối |
 
@@ -329,7 +334,7 @@ Role type được seed sẵn và không tạo tùy ý từ admin UI. Ghi thay �
 | `visibility` | `VARCHAR(16)` | No | `PUBLIC`, `UNLISTED`, `PRIVATE` |
 | `join_policy` | `VARCHAR(16)` | No | `OPEN`, `APPROVAL`, `INVITE_ONLY` |
 | `status` | `VARCHAR(16)` | No | `ACTIVE`, `SUSPENDED`, `ARCHIVED` |
-| `created_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `created_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm tạo |
 | `updated_at` | `TIMESTAMPTZ` | No | Lần cập nhật cuối |
 
@@ -339,13 +344,13 @@ Role type được seed sẵn và không tạo tùy ý từ admin UI. Ghi thay �
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
 | `team_id` | `BIGINT` | No | FK → `community.team.id` |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; unique cùng `team_id` cho membership đang hiệu lực |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; unique cùng `team_id` cho membership đang hiệu lực |
 | `status` | `VARCHAR(16)` | No | `PENDING`, `ACTIVE`, `REJECTED`, `LEFT`, `REMOVED` |
 | `role_id` | `BIGINT` | No | FK ghép với `role_scope` → `identity.access_role(id, scope)`; mặc định trỏ tới role `MEMBER` |
 | `role_scope` | `VARCHAR(16)` | No | Mặc định `TEAM`; CHECK `role_scope = 'TEAM'`; discriminator để DB chỉ chấp nhận team role |
 | `jersey_number` | `SMALLINT` | Yes | Số áo tùy chọn, CHECK 0–99 |
 | `joined_at` | `TIMESTAMPTZ` | Yes | Thời điểm được vào đội |
-| `invited_by_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id` |
+| `invited_by_user_id` | `BIGINT` | Yes | FK → `identity.users.id` |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm yêu cầu/gửi lời mời |
 | `updated_at` | `TIMESTAMPTZ` | No | Lần cập nhật cuối |
 | `ended_at` | `TIMESTAMPTZ` | Yes | Thời điểm rời/bị xóa khỏi đội |
@@ -356,8 +361,8 @@ Một user có thể có nhiều row membership đang `ACTIVE` ở các team kh�
 
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
-| `blocker_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; một nửa PK |
-| `blocked_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; một nửa PK; CHECK khác blocker |
+| `blocker_user_id` | `BIGINT` | No | FK → `identity.users.id`; một nửa PK |
+| `blocked_user_id` | `BIGINT` | No | FK → `identity.users.id`; một nửa PK; CHECK khác blocker |
 | `reason_code` | `VARCHAR(40)` | Yes | Mã lý do nội bộ, không bắt buộc công khai |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm chặn |
 
@@ -371,7 +376,7 @@ Một user có thể có nhiều row membership đang `ACTIVE` ở các team kh�
 | `activity_type` | `VARCHAR(24)` | No | `PRACTICE`, `FRIENDLY`, `OPEN_PLAY`, `COMPETITION` |
 | `sport_id` | `BIGINT` | No | FK → `catalog.sport.id` |
 | `sport_format_id` | `BIGINT` | Yes | FK → `catalog.sport_format.id` |
-| `created_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; người lên kèo |
+| `created_by_user_id` | `BIGINT` | No | FK → `identity.users.id`; người lên kèo |
 | `title` | `VARCHAR(160)` | No | Tiêu đề hiển thị |
 | `description` | `VARCHAR(2000)` | Yes | Luật, yêu cầu hoặc ghi chú |
 | `visibility` | `VARCHAR(16)` | No | `PUBLIC`, `UNLISTED`, `PRIVATE` |
@@ -404,7 +409,7 @@ Một user có thể có nhiều row membership đang `ACTIVE` ở các team kh�
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
 | `activity_id` | `BIGINT` | No | FK → `activity.activity.id` |
-| `issued_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `issued_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `token_hash` | `CHAR(64)` | No | SHA-256 của token ngẫu nhiên; không lưu token gốc |
 | `expires_at` | `TIMESTAMPTZ` | Yes | Hạn link |
 | `max_uses` | `INTEGER` | Yes | Số lượt tối đa; NULL là không giới hạn |
@@ -418,7 +423,7 @@ Một user có thể có nhiều row membership đang `ACTIVE` ở các team kh�
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
 | `activity_id` | `BIGINT` | No | FK → `activity.activity.id` |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; unique cùng activity |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; unique cùng activity |
 | `activity_side_id` | `BIGINT` | Yes | FK → `activity.activity_side.id`; bên user đăng ký, NULL cho hoạt động chưa chia bên |
 | `status` | `VARCHAR(16)` | No | `GOING`, `WAITLISTED`, `DECLINED`, `CANCELLED` |
 | `responded_at` | `TIMESTAMPTZ` | No | Thời điểm RSVP gần nhất |
@@ -431,10 +436,10 @@ Một user có thể có nhiều row membership đang `ACTIVE` ở các team kh�
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
 | `activity_id` | `BIGINT` | No | FK → `activity.activity.id`; một nửa composite PK |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; một nửa composite PK |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; một nửa composite PK |
 | `activity_side_id` | `BIGINT` | Yes | Bên user thực sự chơi |
 | `status` | `VARCHAR(16)` | No | `PRESENT`, `NO_SHOW`, `EXCUSED` |
-| `marked_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; người điểm danh |
+| `marked_by_user_id` | `BIGINT` | No | FK → `identity.users.id`; người điểm danh |
 | `marked_at` | `TIMESTAMPTZ` | No | Thời điểm ghi nhận |
 | `note` | `VARCHAR(300)` | Yes | Ghi chú nếu vắng/điều chỉnh |
 
@@ -443,7 +448,7 @@ Một user có thể có nhiều row membership đang `ACTIVE` ở các team kh�
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `activity_id` | `BIGINT` | No | FK → `activity.activity.id` |
 | `starts_at` | `TIMESTAMPTZ` | No | Bắt đầu slot đã nhận |
 | `ends_at` | `TIMESTAMPTZ` | No | Kết thúc slot; CHECK > bắt đầu |
@@ -476,7 +481,7 @@ Dùng để cảnh báo lịch trùng. Chỉ thêm PostgreSQL exclusion constrai
 | `challenged_team_id` | `BIGINT` | Yes | FK → `community.team.id`; NULL nghĩa là challenge mở để đội phù hợp nhận |
 | `sport_id` | `BIGINT` | No | FK → `catalog.sport.id` |
 | `sport_format_id` | `BIGINT` | Yes | FK → `catalog.sport_format.id` |
-| `created_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; phải có quyền tạo kèo cho đội |
+| `created_by_user_id` | `BIGINT` | No | FK → `identity.users.id`; phải có quyền tạo kèo cho đội |
 | `preferred_starts_at` | `TIMESTAMPTZ` | Yes | Giờ mong muốn; có thể để trống để thảo luận lịch |
 | `preferred_ends_at` | `TIMESTAMPTZ` | Yes | Kết thúc mong muốn |
 | `venue_id` | `BIGINT` | Yes | FK → `catalog.venue.id`; địa điểm gợi ý |
@@ -495,7 +500,7 @@ Dùng để cảnh báo lịch trùng. Chỉ thêm PostgreSQL exclusion constrai
 | `id` | `BIGINT` | No | Snowflake PK |
 | `challenge_id` | `BIGINT` | No | FK → `matchmaking.challenge.id` |
 | `proposed_by_team_id` | `BIGINT` | No | FK → `community.team.id` |
-| `proposed_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `proposed_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `starts_at` | `TIMESTAMPTZ` | No | Giờ đề xuất bắt đầu |
 | `ends_at` | `TIMESTAMPTZ` | No | Giờ đề xuất kết thúc; CHECK > bắt đầu |
 | `venue_id` | `BIGINT` | Yes | FK → `catalog.venue.id` |
@@ -510,7 +515,7 @@ Dùng để cảnh báo lịch trùng. Chỉ thêm PostgreSQL exclusion constrai
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
 | `team_id` | `BIGINT` | No | FK → `community.team.id`; đội phát mã |
-| `created_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `created_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `code_hmac` | `CHAR(64)` | No | HMAC-SHA256 của mã bằng server secret; unique, không lưu mã gốc |
 | `sport_id` | `BIGINT` | No | FK → `catalog.sport.id` |
 | `sport_format_id` | `BIGINT` | Yes | FK → `catalog.sport_format.id` |
@@ -531,7 +536,7 @@ Mã nên có entropy đủ cao (khuyến nghị chuỗi ngắn dễ đọc ít n
 | `id` | `BIGINT` | No | Snowflake PK |
 | `match_code_id` | `BIGINT` | No | FK → `matchmaking.match_code.id` |
 | `requesting_team_id` | `BIGINT` | No | FK → `community.team.id`; không được trùng đội phát mã |
-| `requested_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; người nhập mã |
+| `requested_by_user_id` | `BIGINT` | No | FK → `identity.users.id`; người nhập mã |
 | `status` | `VARCHAR(16)` | No | `PENDING`, `ACCEPTED`, `DECLINED`, `CANCELLED`, `EXPIRED` |
 | `challenge_id` | `BIGINT` | Yes | FK → `matchmaking.challenge.id`; tạo khi hai đội ghép thành công |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm nhập mã |
@@ -548,7 +553,7 @@ Mã nên có entropy đủ cao (khuyến nghị chuỗi ngắn dễ đọc ít n
 | `description` | `VARCHAR(3000)` | Yes | Thể lệ và mô tả |
 | `sport_id` | `BIGINT` | No | FK → `catalog.sport.id` |
 | `sport_format_id` | `BIGINT` | Yes | FK → `catalog.sport_format.id` |
-| `organizer_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `organizer_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `organizer_club_id` | `BIGINT` | Yes | FK → `community.club.id` |
 | `starts_at` | `TIMESTAMPTZ` | Yes | Ngày bắt đầu |
 | `ends_at` | `TIMESTAMPTZ` | Yes | Ngày kết thúc |
@@ -581,7 +586,7 @@ Mã nên có entropy đủ cao (khuyến nghị chuỗi ngắn dễ đọc ít n
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
 | `fixture_id` | `BIGINT` | No | FK → `competition.fixture.id`; một phần composite PK |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; một phần composite PK |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; một phần composite PK |
 | `side_number` | `SMALLINT` | No | 1 hoặc 2; phía user thi đấu |
 | `team_id` | `BIGINT` | Yes | FK → `community.team.id`; snapshot đội tại lúc thi đấu |
 | `attendance_status` | `VARCHAR(16)` | No | `EXPECTED`, `PRESENT`, `NO_SHOW`, `EXCUSED` |
@@ -593,7 +598,7 @@ Mã nên có entropy đủ cao (khuyến nghị chuỗi ngắn dễ đọc ít n
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
 | `fixture_id` | `BIGINT` | No | FK → `competition.fixture.id` |
-| `submitted_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `submitted_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `submitting_team_id` | `BIGINT` | Yes | FK → `community.team.id`; bên gửi |
 | `score_data` | `JSONB` | No | Điểm theo set/hiệp; cấu trúc validate theo sport format, ví dụ `[{"set":1,"a":21,"b":18}]` |
 | `reported_winner_side` | `SMALLINT` | Yes | 1, 2 hoặc NULL nếu hòa |
@@ -612,8 +617,8 @@ Billing ở đây chỉ theo dõi chi phí giao hữu, không phải sổ cái t
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
 | `activity_id` | `BIGINT` | No | FK → `activity.activity.id` |
-| `created_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
-| `paid_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; người đã ứng tiền |
+| `created_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
+| `paid_by_user_id` | `BIGINT` | No | FK → `identity.users.id`; người đã ứng tiền |
 | `category` | `VARCHAR(24)` | No | `VENUE`, `EQUIPMENT`, `REFRESHMENT`, `OTHER` |
 | `description` | `VARCHAR(300)` | No | Nội dung chi |
 | `amount_minor` | `BIGINT` | No | Số tiền VND, >= 0 |
@@ -628,7 +633,7 @@ Billing ở đây chỉ theo dõi chi phí giao hữu, không phải sổ cái t
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
 | `expense_id` | `BIGINT` | No | FK → `billing.expense.id`; một nửa composite PK |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; một nửa composite PK |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; một nửa composite PK |
 | `share_amount_minor` | `BIGINT` | No | Phần phải chịu của user, >= 0 |
 | `status` | `VARCHAR(16)` | No | `OWED`, `SETTLED`, `WAIVED` |
 | `updated_at` | `TIMESTAMPTZ` | No | Lần cập nhật phần chia cuối |
@@ -641,8 +646,8 @@ Constraint ứng dụng/DB phải bảo đảm tổng share bằng `expense.amou
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
 | `expense_id` | `BIGINT` | No | FK → `billing.expense.id` |
-| `from_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; người trả |
-| `to_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; người nhận tiền |
+| `from_user_id` | `BIGINT` | No | FK → `identity.users.id`; người trả |
+| `to_user_id` | `BIGINT` | No | FK → `identity.users.id`; người nhận tiền |
 | `amount_minor` | `BIGINT` | No | Số tiền VND đã/đang được ghi nhận |
 | `method` | `VARCHAR(24)` | No | `CASH`, `BANK_TRANSFER`, `OTHER`; không giữ thông tin thẻ |
 | `status` | `VARCHAR(16)` | No | `PENDING`, `CONFIRMED`, `REJECTED`, `CANCELLED` |
@@ -657,7 +662,7 @@ Constraint ứng dụng/DB phải bảo đảm tổng share bằng `expense.amou
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
 | `fixture_id` | `BIGINT` | No | FK → `competition.fixture.id`; một nửa composite PK |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; một nửa composite PK |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; một nửa composite PK |
 | `decision` | `VARCHAR(16)` | No | `CONFIRM`, `DISPUTE`, `ABSTAIN` |
 | `result_submission_id` | `BIGINT` | Yes | FK → `competition.result_submission.id`; kết quả user phản hồi |
 | `comment` | `VARCHAR(1000)` | Yes | Lý do phản đối/ghi chú |
@@ -671,7 +676,7 @@ Constraint ứng dụng/DB phải bảo đảm tổng share bằng `expense.amou
 | `fixture_id` | `BIGINT` | No | FK → `competition.fixture.id` |
 | `reviewer_team_id` | `BIGINT` | No | FK → `community.team.id`; đội đánh giá |
 | `reviewed_team_id` | `BIGINT` | No | FK → `community.team.id`; đội được đánh giá; phải khác reviewer |
-| `submitted_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; người đại diện gửi review |
+| `submitted_by_user_id` | `BIGINT` | No | FK → `identity.users.id`; người đại diện gửi review |
 | `overall_rating` | `SMALLINT` | No | Điểm tổng 1–5 |
 | `sportsmanship_rating` | `SMALLINT` | Yes | Thái độ thi đấu 1–5 |
 | `punctuality_rating` | `SMALLINT` | Yes | Đúng giờ 1–5 |
@@ -689,8 +694,8 @@ Unique `(fixture_id, reviewer_team_id, reviewed_team_id)` để một đội ch�
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
 | `fixture_id` | `BIGINT` | No | FK → `competition.fixture.id`; fixture đã xác nhận |
-| `reviewer_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; phải là người tham gia |
-| `reviewed_user_id` | `BIGINT` | No | FK → `identity.app_user.id`; phải khác reviewer và cùng fixture |
+| `reviewer_user_id` | `BIGINT` | No | FK → `identity.users.id`; phải là người tham gia |
+| `reviewed_user_id` | `BIGINT` | No | FK → `identity.users.id`; phải khác reviewer và cùng fixture |
 | `rating` | `SMALLINT` | Yes | Phản hồi 1–5; NULL nếu chỉ báo cáo vấn đề |
 | `tags` | `JSONB` | No | Danh sách tag giới hạn như `GOOD_SPORTSMANSHIP`; validate allowlist |
 | `comment` | `VARCHAR(1000)` | Yes | Phản hồi riêng |
@@ -711,7 +716,7 @@ Unique `(fixture_id, reviewer_user_id, reviewed_user_id)`. Mặc định không 
 | `points_delta` | `NUMERIC(8,2)` | No | Điểm cộng/trừ; có thể dương hoặc âm |
 | `reason` | `VARCHAR(500)` | No | Lý do giải thích được cho user/admin |
 | `reverses_event_id` | `BIGINT` | Yes | FK tự tham chiếu tới event được đảo; event gốc không bị sửa/xóa |
-| `created_by_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id`; NULL nếu tạo tự động |
+| `created_by_user_id` | `BIGINT` | Yes | FK → `identity.users.id`; NULL nếu tạo tự động |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm ghi ledger |
 
 Unique partial index để một source chỉ phát sinh một event cùng loại. Điểm hiện tại được tính từ ledger hoặc cache ở projection có thể rebuild; phục hồi uy tín bằng event cộng điểm hoặc reversal, không sửa lịch sử đã ghi.
@@ -737,11 +742,11 @@ Snapshot có thể tái tạo từ review và event ledger. API nên hiển th�
 | `id` | `BIGINT` | No | Snowflake PK |
 | `fixture_id` | `BIGINT` | Yes | FK → `competition.fixture.id`; có thể NULL cho tranh chấp review/tài khoản |
 | `team_review_id` | `BIGINT` | Yes | FK → `trust.team_review.id` |
-| `opened_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `opened_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `category` | `VARCHAR(32)` | No | `WRONG_RESULT`, `NO_SHOW`, `ABUSIVE_BEHAVIOR`, `FAKE_REVIEW`, `OTHER` |
 | `description` | `VARCHAR(2000)` | No | Nội dung khiếu nại |
 | `status` | `VARCHAR(16)` | No | `OPEN`, `UNDER_REVIEW`, `RESOLVED`, `REJECTED`, `CLOSED` |
-| `assigned_admin_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id` |
+| `assigned_admin_user_id` | `BIGINT` | Yes | FK → `identity.users.id` |
 | `resolution_code` | `VARCHAR(40)` | Yes | Kết quả xử lý có cấu trúc |
 | `resolution_note` | `VARCHAR(2000)` | Yes | Giải thích cho các bên |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm mở |
@@ -753,7 +758,7 @@ Snapshot có thể tái tạo từ review và event ledger. API nên hiển th�
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
 | `dispute_id` | `BIGINT` | No | FK → `trust.dispute.id` |
-| `submitted_by_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `submitted_by_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `stored_object_id` | `BIGINT` | Yes | FK → `user_data.stored_object.id`; ảnh/tệp private trong R2 |
 | `note` | `VARCHAR(1000)` | Yes | Giải thích bằng chứng |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm gửi |
@@ -782,7 +787,7 @@ Snapshot có thể tái tạo từ review và event ledger. API nên hiển th�
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `outbox_event_id` | `BIGINT` | Yes | FK → `notification.outbox_event.id`; source event nếu có |
 | `category` | `VARCHAR(40)` | No | `ACTIVITY`, `TEAM`, `MATCH`, `BILLING`, `SYSTEM` |
 | `title_key` | `VARCHAR(160)` | No | Translation key tiêu đề tiếng Việt/Anh |
@@ -815,7 +820,7 @@ Unique `(inbox_id, channel)` nếu mỗi notification chỉ gửi một lần m�
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `provider` | `VARCHAR(16)` | No | `WEB_PUSH`, `FCM`, `APNS` |
 | `endpoint` | `TEXT` | No | Endpoint/token mã hóa khi lưu; unique |
 | `public_key` | `VARCHAR(255)` | Yes | Web Push public key |
@@ -830,7 +835,7 @@ Unique `(inbox_id, channel)` nếu mỗi notification chỉ gửi một lần m�
 
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
-| `user_id` | `BIGINT` | No | FK → `identity.app_user.id`; một phần composite PK |
+| `user_id` | `BIGINT` | No | FK → `identity.users.id`; một phần composite PK |
 | `category` | `VARCHAR(40)` | No | Nhóm notification |
 | `channel` | `VARCHAR(16)` | No | `IN_APP`, `EMAIL`, `PUSH` |
 | `enabled` | `BOOLEAN` | No | User cho phép loại/kênh này |
@@ -843,13 +848,13 @@ Unique `(inbox_id, channel)` nếu mỗi notification chỉ gửi một lần m�
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
-| `reported_by_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id`; NULL nếu phát hiện tự động |
+| `reported_by_user_id` | `BIGINT` | Yes | FK → `identity.users.id`; NULL nếu phát hiện tự động |
 | `target_type` | `VARCHAR(40)` | No | `USER`, `TEAM`, `CLUB`, `ACTIVITY`, `REVIEW`, `MESSAGE` |
 | `target_id` | `BIGINT` | No | ID đối tượng; validate theo target type ở module admin |
 | `reason_code` | `VARCHAR(40)` | No | Mã vi phạm có cấu trúc |
 | `description` | `VARCHAR(2000)` | Yes | Giải trình của người báo cáo |
 | `status` | `VARCHAR(16)` | No | `OPEN`, `IN_REVIEW`, `ACTIONED`, `DISMISSED`, `APPEALED` |
-| `assigned_admin_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id` |
+| `assigned_admin_user_id` | `BIGINT` | Yes | FK → `identity.users.id` |
 | `created_at` | `TIMESTAMPTZ` | No | Thời điểm mở case |
 | `updated_at` | `TIMESTAMPTZ` | No | Lần cập nhật cuối |
 | `closed_at` | `TIMESTAMPTZ` | Yes | Thời điểm kết thúc |
@@ -860,7 +865,7 @@ Unique `(inbox_id, channel)` nếu mỗi notification chỉ gửi một lần m�
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
 | `case_id` | `BIGINT` | No | FK → `admin.moderation_case.id` |
-| `admin_user_id` | `BIGINT` | No | FK → `identity.app_user.id` |
+| `admin_user_id` | `BIGINT` | No | FK → `identity.users.id` |
 | `action_type` | `VARCHAR(32)` | No | `WARN`, `HIDE_CONTENT`, `SUSPEND_USER`, `SUSPEND_TEAM`, `RESTORE`, `DISMISS` |
 | `target_type` | `VARCHAR(40)` | No | Loại đối tượng bị tác động |
 | `target_id` | `BIGINT` | No | ID đối tượng |
@@ -873,7 +878,7 @@ Unique `(inbox_id, channel)` nếu mỗi notification chỉ gửi một lần m�
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
-| `principal_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id`; NULL cho endpoint không đăng nhập |
+| `principal_user_id` | `BIGINT` | Yes | FK → `identity.users.id`; NULL cho endpoint không đăng nhập |
 | `operation` | `VARCHAR(120)` | No | Tên operation/route ổn định |
 | `idempotency_key` | `VARCHAR(200)` | No | Key client gửi; unique theo principal + operation |
 | `request_hash` | `CHAR(64)` | No | Hash payload chuẩn hóa để phát hiện dùng lại key với request khác |
@@ -902,7 +907,7 @@ Nếu chỉ chạy một instance, có thể cấu hình worker ID cố định 
 | Field | PostgreSQL type | Null? | Chức năng |
 |---|---|---:|---|
 | `id` | `BIGINT` | No | Snowflake PK |
-| `actor_user_id` | `BIGINT` | Yes | FK → `identity.app_user.id`; NULL cho thao tác hệ thống |
+| `actor_user_id` | `BIGINT` | Yes | FK → `identity.users.id`; NULL cho thao tác hệ thống |
 | `action` | `VARCHAR(120)` | No | Hành động như `role.granted`, `account.suspended` |
 | `target_type` | `VARCHAR(60)` | No | Loại đối tượng |
 | `target_id` | `BIGINT` | Yes | ID đối tượng; NULL nếu không áp dụng |
@@ -914,7 +919,7 @@ Nếu chỉ chạy một instance, có thể cấu hình worker ID cố định 
 
 ### Constraint/unique nên có
 
-- `app_user.email_normalized` và `phone_e164`: unique partial index khi khác NULL; normalize trước khi ghi.
+- `users.email_normalized` và `phone`: unique partial index khi khác NULL; normalize trước khi ghi.
 - `access_role(scope, code)` và `permission.code` unique; `role_permission(role_id, permission_id)` là composite PK. Composite FK `(role_id, scope)` và `(permission_id, scope)` buộc role/permission cùng scope.
 - `external_identity(provider, provider_subject)` unique. Composite FK `(system_role_id, system_role_scope)`, `(role_id, role_scope)` ở `club_membership`, và `(role_id, role_scope)` ở `team_membership` buộc role assignment thuộc đúng scope; cột discriminator có CHECK cố định tương ứng `SYSTEM`, `CLUB`, `TEAM`.
 - `club_membership(club_id, user_id)` và `team_membership(team_id, user_id)` không cho hai membership hiệu lực trùng; giữ lịch sử bằng status/ended timestamp.

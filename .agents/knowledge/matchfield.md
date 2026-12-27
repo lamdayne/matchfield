@@ -51,9 +51,9 @@ Never claim an integration is implemented just because it appears in a design do
 - `matchfield-common` contains an `ApiResponse` envelope, `ErrorCode`/`AppException`, and a global REST exception handler. It maps application, routing, content-negotiation, request binding/validation/type, oversized upload, data-integrity, optimistic-lock, and unexpected errors to HTTP statuses; current error messages are English and generic server errors do not expose exception details. Spring Security authentication/authorization handlers are not present.
 - Feature modules mostly contain POMs and `api`/`internal` package markers; do not assume domain implementations exist.
 - `matchfield-common` declares the `IdGenerator` contract and Hibernate `@SnowflakeGenerated` adapter. `BaseEntity` does not define an ID; each entity owns its ID mapping and may annotate it with `@SnowflakeGenerated`. `matchfield-infrastructure` implements a synchronized Snowflake generator and Spring configuration using 41 timestamp bits, 10 worker bits, and 12 sequence bits. Its fixed epoch is `2026-01-01T00:00:00Z`; clock rollback fails fast and sequence rollover waits for the next millisecond. `SNOWFLAKE_WORKER_ID` defaults to 0 for local single-instance use.
-- `matchfield-app` declares the PostgreSQL JDBC driver at runtime. `application.yml` configures an environment-driven datasource (`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`) and sets Hibernate schema mode to `validate`; JPA is currently available transitively through `matchfield-common`. No migration tool is declared and `db/migration` is empty. PostGIS setup is not wired yet.
+- `matchfield-app` declares the PostgreSQL JDBC driver, Flyway starter, and Flyway PostgreSQL module. `application.yml` configures an environment-driven datasource (`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`) and sets Hibernate schema mode to `validate`; JPA is currently available transitively through `matchfield-common`. Identity V1 SQL is centrally managed at `matchfield-app/src/main/resources/db/migration`; execution against a real database has not been verified. PostGIS setup is not wired yet.
 - `web/` has no frontend manifest/source. `.github/workflows/` has six manual-only scaffolds with no actual checks or deployment steps.
-- R2, Resend, Spring Security/JWT, PostgreSQL runtime, Redis, and Vault are not currently verified as integrated dependencies/services.
+- R2, Resend, Spring Security/JWT, a running PostgreSQL/PostGIS service, Redis, and Vault are not currently verified as integrated dependencies/services.
 
 ### Target stack
 
@@ -63,7 +63,7 @@ Never claim an integration is implemented just because it appears in a design do
 | Web API | JSON REST with Spring MVC | Starter exists; API contracts are not yet implemented |
 | Frontend | React + TypeScript + Vite | Planned; web directory is empty |
 | Database | PostgreSQL 17 + PostGIS | Logical schema design exists; datasource/JDBC driver are configured, but PostGIS is not wired yet |
-| Migrations | Flyway is the current recommendation | Not in POM; no schema migrations implemented |
+| Migrations | Flyway runs migrations at app startup | Starter and PostgreSQL module are declared; central identity V1 exists, but execution against a real database is not verified |
 | Persistence | JPA/Hibernate for ordinary aggregate persistence, explicit SQL/JDBC for spatial queries, locks and specialized queries | Recommendation, not implemented |
 | Authentication | Spring Security and short-lived JWT access tokens | Planned; not currently wired |
 | Authorization | Scoped RBAC with admin-configurable grants between seeded roles and seeded permission codes | Logical design exists; not implemented |
@@ -134,15 +134,17 @@ com.matchfield.<module>
 
 ## 5. Database direction
 
-The full logical design is in the language-specific `database.md` documents. It is **not yet an executable schema or migration**.
+The full logical design is in the language-specific `database.md` documents. Identity V1 SQL is centrally managed in app resources and Flyway dependencies are wired; execution against a real database is not verified, and remaining module schemas are logical design.
 
 - PostgreSQL 17 + PostGIS is the target.
 - Table ownership follows module boundaries, with schemas `identity`, `user_data`, `catalog`, `community`, `activity`, `matchmaking`, `competition`, `billing`, `trust`, `notification`, `admin`, `platform`.
+- The logical account table is `identity.users`; `phone` stores E.164, `password` stores an encoded password hash, and `active` is a soft-delete/UI visibility flag separate from account `status`. Entities extending `BaseEntity` map `created_at`, `updated_at`, `created_by`, `updated_by`, and `active`.
+- Identity role and permission catalogs store direct English `name`/`description` text, not i18n keys.
 - Snowflake IDs are `BIGINT`; serialize 64-bit IDs as JSON strings for JavaScript clients.
 - Persist instants as UTC `TIMESTAMPTZ`; store VND as integer minor units.
 - R2 stores bytes; PostgreSQL stores owner, purpose, object key, content type, size/checksum and lifecycle state. Do not use expiring signed URLs as canonical references.
 - Use constraints for state/uniqueness/scope integrity and indexes for actual lookups. Nearby queries use PostGIS geography/GiST and `ST_DWithin`.
-- Datasource configuration exists, but migration tool and persistence implementation are not present yet. Flyway is recommended but still a target decision.
+- Datasource and Flyway dependency configuration plus centrally managed identity V1 SQL exist; persistence implementation is not present yet and migration execution is not verified.
 - Open policy decisions include account erasure/anonymization, evidence retention, sport-specific score schema, result verification, and exact expense/venue flows.
 
 ## 6. Scoped RBAC and JWT
@@ -153,7 +155,7 @@ The three scopes are `SYSTEM`, `CLUB`, and `TEAM`.
 
 - Role types and permission codes are defined by backend code and seeded into `identity.access_role` and `identity.permission`.
 - `identity.role_permission` is data-controlled: a row grants the permission to that role; missing row means deny. System admin can edit grants for existing assignable roles. Admin cannot invent a permission action the backend does not implement.
-- A system role is stored on `app_user`; club/team role is stored on the matching membership.
+- A system role is stored on `users`; club/team role is stored on the matching membership.
 - A role applies only in its scope and resource. A user can be captain in Team A and a member in Team B; rights do not flow between teams or from team to club.
 - Role-permission mapping is global per role type. A `TEAM/CAPTAIN` grant applies to every active captain membership, not a single team. Per-tenant permission overrides are not in scope.
 - `role_permission` composite FKs and fixed scope discriminator columns on user/membership role assignments prevent cross-scope mapping at the database level.

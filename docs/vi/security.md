@@ -16,7 +16,7 @@
 Scope gồm `SYSTEM`, `CLUB`, `TEAM`.
 
 - Role type và permission code do backend định nghĩa rồi seed. System admin cấu hình grant giữa role và permission có sẵn trong `identity.role_permission`.
-- Role `SYSTEM` nằm trên `app_user`; role `CLUB` và `TEAM` nằm trên membership tương ứng.
+- Role `SYSTEM` nằm trên `users`; role `CLUB` và `TEAM` nằm trên membership tương ứng.
 - Resolve scope và ownership resource từ dữ liệu server. Path ID/body chỉ là input, không chứng minh user thuộc scope đó.
 - Yêu cầu account `ACTIVE`. Với action club/team, yêu cầu membership `ACTIVE` trong đúng CLB/đội đích rồi kiểm tra role có permission cùng scope.
 - Không có kế thừa ngầm giữa các scope. Captain đội A không có quyền đội B hoặc CLB nhờ role đó.
