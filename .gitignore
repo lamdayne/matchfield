@@ -1,0 +1,22 @@
+
+# Local environment files and secrets
+.env
+.env.*
+!.env.example
+
+# IDE configuration
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+
+# OS and editor artifacts
+.DS_Store
+Thumbs.db
+*.log
+logs/
+
+# Frontend dependencies and build output
+node_modules/
+web/dist/

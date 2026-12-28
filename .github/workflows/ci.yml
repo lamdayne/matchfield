@@ -1,0 +1,12 @@
+name: CI
+
+on:
+  workflow_dispatch:
+
+jobs:
+  scaffold:
+    name: CI checks (not configured yet)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Placeholder
+        run: echo "CI scaffold only. Backend/web checks have not been configured."

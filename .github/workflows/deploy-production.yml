@@ -1,0 +1,12 @@
+name: Deploy Production
+
+on:
+  workflow_dispatch:
+
+jobs:
+  scaffold:
+    name: Production deployment (not configured yet)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Placeholder
+        run: echo "Production deployment scaffold only. No deployment is performed."

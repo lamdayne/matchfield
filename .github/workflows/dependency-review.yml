@@ -1,0 +1,12 @@
+name: Dependency Review
+
+on:
+  workflow_dispatch:
+
+jobs:
+  scaffold:
+    name: Dependency review (not configured yet)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Placeholder
+        run: echo "Dependency review scaffold only. No dependency checks are configured."
